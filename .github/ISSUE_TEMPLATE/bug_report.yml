@@ -5,18 +5,28 @@ body:
   - type: markdown
     attributes:
       value: |
-        Before you file: Petri is a work in progress and **does not compile yet**.
-        `cargo check` failing is known and tracked in `MILESTONES.md` (M1) — no
-        need to report it.
-
-        Also known and not bugs: the sandbox does not isolate anything, there are
-        no specimens, and `start_sandbox()` spawns a placeholder command.
+        Known, and not bugs: seccomp/AppArmor profiles are not written yet, the
+        download inspector is not antivirus (it detects tricks, not malware),
+        and 7z/RAR/xz archives are not opened. See the README's
+        "What is and isn't verified" table.
 
         **Do not paste patches or diffs.** This project accepts no code
         contributions — see `CONTRIBUTING.md`.
 
-        **Containment escapes do not go here.** Report those privately via the
-        Security tab.
+        **Containment escapes and inspector bypasses do not go here.** Report
+        those privately via the Security tab.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Download inspector / safe extract
+        - Downloads watcher
+        - Sandboxes
+        - Installer, shortcuts or taskbar
+        - Something else
+    validations:
+      required: true
   - type: textarea
     id: what
     attributes:
@@ -25,17 +35,17 @@ body:
     validations:
       required: true
   - type: input
-    id: commit
+    id: version
     attributes:
-      label: Commit
-      description: Output of `git rev-parse --short HEAD`.
+      label: Petri version or commit
+      description: The version on the About page, or `git rev-parse --short HEAD` for a source build.
     validations:
       required: true
   - type: input
     id: env
     attributes:
-      label: OS and Rust version
-      placeholder: "Windows 11 / rustc 1.94.1"
+      label: OS, how you installed it, Docker version
+      placeholder: "Windows 11 / .msi from Releases / Docker Desktop 4.x"
     validations:
       required: true
   - type: checkboxes
@@ -45,7 +55,9 @@ body:
       options:
         - label: I am not submitting code, a patch or a diff.
           required: true
-        - label: This is not a containment escape (those go through the Security tab privately).
+        - label: This is not a containment escape or inspector bypass (those go through the Security tab privately).
           required: true
         - label: I have not loaded real malware into Petri.
+          required: true
+        - label: I got Petri from github.com/PyMite6941/petri, not a mirror.
           required: true

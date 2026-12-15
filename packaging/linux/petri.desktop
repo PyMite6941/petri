@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Petri
+GenericName=Sandbox manager and download inspector
+Comment=Run programs in locked-down containers, and check downloads for zip bombs and disguised programs
+Exec=petri --open %F
+Icon=petri
+Terminal=false
+Categories=Utility;Security;System;
+Keywords=sandbox;docker;container;zip bomb;download;security;
+StartupWMClass=petri
+MimeType=application/zip;application/gzip;application/x-tar;application/x-compressed-tar;application/x-7z-compressed;application/vnd.rar;application/x-msdownload;application/x-executable;application/pdf;

@@ -2,7 +2,7 @@
 // (handle_risk), so a risk is contained whether or not the UI is running.
 
 use std::collections::HashMap;
-use std::process::Command;
+use crate::platform;
 
 // ---------------------------------------------------------------- severity
 
@@ -65,7 +65,7 @@ impl ContainerStats {
     // docker stats --no-stream prints one sample and exits. the streaming form
     // would need its own thread, so the one-shot version is what gets polled.
     pub fn sample(container_name:&str) -> Option<Self> {
-        let output = Command::new("docker")
+        let output = platform::command("docker")
             .args([
                 "stats","--no-stream",
                 "--format","{{.CPUPerc}}|{{.MemPerc}}|{{.PIDs}}|{{.NetIO}}",
@@ -173,6 +173,18 @@ impl Monitor {
     // noisy neighbour, it is a containment failure, so that one is critical
     // regardless of volume.
     pub fn check(&mut self,container_name:&str,network_expected:bool) -> Option<SecurityEvent> {
+        let stats = ContainerStats::sample(container_name);
+        self.check_sample(container_name,stats,network_expected)
+    }
+
+    // the same, for a sample already taken - the probe thread samples, so
+    // the UI thread never waits on docker
+    pub fn check_sample(
+        &mut self,
+        container_name:&str,
+        stats:Option<ContainerStats>,
+        network_expected:bool,
+    ) -> Option<SecurityEvent> {
         if self.force_trigger {
             self.force_trigger = false;
             return Some(SecurityEvent::new(
@@ -181,7 +193,7 @@ impl Monitor {
             ));
         }
 
-        let stats = ContainerStats::sample(container_name)?;
+        let stats = stats?;
 
         // track how long the process count has been over the line
         let streak = self.pids_streak.entry(container_name.to_string()).or_insert(0);

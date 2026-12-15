@@ -1,91 +1,524 @@
-use eframe::egui;
+// The window: a sidebar, and one page at a time. Sandbox cards live in
+// sandboxes.rs, the download inspector in downloads.rs; this file owns the
+// state they share and the per-frame plumbing.
+
+use super::theme;
+use eframe::egui::{self,Color32,RichText,vec2};
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration,Instant};
+use crate::inspect::service::{InspectService,Outcome};
+use crate::inspect::{Limits,Report,Verdict};
 use crate::processes::monitor::{Monitor,Severity};
+use crate::processes::probe::{Message,Prober};
 use crate::processes::processes::PetriProcess;
 use crate::sandbox::sandbox::{PetriSandbox,SandboxConfig};
-use crate::sandbox::state::{Isolated,PetriPermissions,PetriState,SandboxError};
-
-// every permission the picker offers
-const ALL_PERMISSIONS:[PetriPermissions;4] = [
-    PetriPermissions::ReadFiles,
-    PetriPermissions::WriteFiles,
-    PetriPermissions::ExecutePrograms,
-    PetriPermissions::NetworkAccess,
-];
+use crate::sandbox::state::{PetriPermissions,PetriState,SandboxError};
+use crate::settings::Settings;
 
 // keep a card's log from growing forever
-const MAX_LOG_LINES:usize = 200;
-
+pub(super) const MAX_LOG_LINES:usize = 200;
 // container image used when the create form leaves Image blank
-const DEFAULT_IMAGE:&str = "alpine";
+pub(super) const DEFAULT_IMAGE:&str = "alpine";
+const TOAST_LIFETIME:Duration = Duration::from_secs(5);
+// the report list is a history, not an archive
+const MAX_REPORTS:usize = 50;
 
-// how often to ask docker whether each running container is still alive.
-// every poll spawns a docker subprocess, so this must not run per frame.
-const POLL_INTERVAL:Duration = Duration::from_secs(1);
+#[derive(Debug,Clone,Copy,PartialEq,Eq)]
+pub(super) enum Page {
+    Sandboxes,
+    Downloads,
+    About,
+}
 
-fn permission_label(permission:PetriPermissions) -> &'static str {
-    match permission {
-        PetriPermissions::ReadFiles => "Read files",
-        PetriPermissions::WriteFiles => "Write files",
-        PetriPermissions::ExecutePrograms => "Execute programs",
-        PetriPermissions::NetworkAccess => "Network access",
+pub(super) struct Toast {
+    pub text:String,
+    pub colour:Color32,
+    pub born:Instant,
+}
+
+// the "new sandbox" form
+#[derive(Default)]
+pub(super) struct CreateForm {
+    pub open:bool,
+    pub name:String,
+    pub program:String,
+    pub image:String,
+    pub network:bool,
+    pub permissions:Vec<PetriPermissions>,
+    // a download to copy into files/ once the sandbox is built
+    pub seed_file:Option<PathBuf>,
+}
+
+impl CreateForm {
+    pub fn reset(&mut self) {
+        *self = CreateForm { image: DEFAULT_IMAGE.to_string(), ..Default::default() };
     }
 }
 
-// dropdown (multi-select) + removable chips.
-// returns what the user asked to add / remove so the caller owns the mutation.
-fn permission_picker(
-    ui:&mut egui::Ui,
-    granted:&[PetriPermissions],
-) -> (Option<PetriPermissions>,Option<PetriPermissions>) {
-    let mut to_add:Option<PetriPermissions> = None;
-    let mut to_remove:Option<PetriPermissions> = None;
-
-    let summary = match granted.len() {
-        0 => "Select permissions".to_string(),
-        1 => "1 permission".to_string(),
-        count => format!("{} permissions",count),
-    };
-
-    ui.horizontal_wrapped(|ui| {
-        egui::ComboBox::from_id_salt("permission_picker")
-            .selected_text(summary)
-            .width(180.0)
-            .show_ui(ui, |ui| {
-                for permission in ALL_PERMISSIONS {
-                    let mut selected = granted.contains(&permission);
-                    if ui.checkbox(&mut selected,permission_label(permission)).changed() {
-                        if selected {
-                            to_add = Some(permission);
-                        } else {
-                            to_remove = Some(permission);
-                        }
-                    }
-                }
-            });
-
-        if granted.is_empty() {
-            ui.weak("none granted");
-        }
-        for permission in granted {
-            let permission = *permission;
-            egui::Frame::group(ui.style()).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(permission_label(permission));
-                    if ui.small_button("x").on_hover_text("Remove").clicked() {
-                        to_remove = Some(permission);
-                    }
-                });
-            });
-        }
-    });
-
-    (to_add,to_remove)
+pub(super) enum ExtractState {
+    Running,
+    Done { folder:PathBuf, files:usize, skipped:usize },
+    Failed(String),
 }
 
-// an empty config, used only to build the throwaway sandbox that load_config
-// reads through. immediately replaced by the config read off disk.
+pub(super) struct ReportEntry {
+    pub id:u64,
+    pub report:Report,
+    pub received:Instant,
+    pub extract:Option<ExtractState>,
+    pub expanded:bool,
+}
+
+pub struct PetriApp {
+    pub(super) page:Page,
+    pub(super) sandboxes:Vec<PetriSandbox>,
+    pub(super) next_id:u64,
+    pub(super) logs:HashMap<u64,Vec<String>>,
+    pub(super) form:CreateForm,
+    // id -> in-progress rename text, present only while renaming
+    pub(super) renaming:HashMap<u64,String>,
+    // the sandbox waiting on a "really destroy?" answer
+    pub(super) confirm_destroy:Option<u64>,
+    pub(super) docker_ok:bool,
+    pub(super) monitor:Monitor,
+    pub(super) prober:Prober,
+    // docker's latest word on each container
+    pub(super) statuses:HashMap<u64,String>,
+    // when each sandbox last started; older probes describe an earlier run
+    pub(super) started_at:HashMap<u64,Instant>,
+    pub(super) last_severity:HashMap<u64,Severity>,
+
+    pub(super) inspector:InspectService,
+    pub(super) limits:Limits,
+    pub(super) reports:Vec<ReportEntry>,
+    pub(super) next_report_id:u64,
+    pub(super) extractions:Vec<(u64,Receiver<Result<crate::inspect::extract::Outcome,String>>)>,
+    pub(super) confirm_delete:Option<u64>,
+    pub(super) settings:Settings,
+    // reports the user has not looked at yet, for the sidebar badge
+    pub(super) unseen_alerts:usize,
+
+    pub(super) toasts:Vec<Toast>,
+    pub(super) logo:Option<egui::TextureHandle>,
+}
+
+impl PetriApp {
+    // `open`: files to inspect straight away (petri --open, or right-click)
+    pub fn new(ctx:&egui::Context,open:Vec<PathBuf>) -> Self {
+        theme::apply(ctx);
+
+        let limits = Limits::default();
+        let repaint = ctx.clone();
+        let inspector = InspectService::start(limits,move || repaint.request_repaint());
+        let repaint = ctx.clone();
+        let prober = Prober::start(move || repaint.request_repaint());
+
+        let settings = Settings::load();
+        if settings.watch_downloads {
+            inspector.set_watch_folder(settings.effective_watch_folder());
+        }
+
+        let rgba = crate::icon_art::render_icon(64);
+        let logo = ctx.load_texture(
+            "petri-logo",
+            egui::ColorImage::from_rgba_unmultiplied([64,64],&rgba),
+            egui::TextureOptions::LINEAR,
+        );
+
+        let mut form = CreateForm::default();
+        form.reset();
+
+        let mut app = Self {
+            page: Page::Sandboxes,
+            sandboxes: Vec::new(),
+            next_id: 1,
+            logs: HashMap::new(),
+            form,
+            renaming: HashMap::new(),
+            confirm_destroy: None,
+            // optimistic until the probe thread answers, which takes a moment;
+            // a false alarm on every launch would teach people to ignore it
+            docker_ok: true,
+            monitor: Monitor::new(),
+            prober,
+            statuses: HashMap::new(),
+            started_at: HashMap::new(),
+            last_severity: HashMap::new(),
+            inspector,
+            limits,
+            reports: Vec::new(),
+            next_report_id: 1,
+            extractions: Vec::new(),
+            confirm_delete: None,
+            settings,
+            unseen_alerts: 0,
+            toasts: Vec::new(),
+            logo: Some(logo),
+        };
+        app.restore_sandboxes();
+        if !open.is_empty() {
+            app.page = Page::Downloads;
+            for path in open {
+                app.inspector.inspect(path);
+            }
+        }
+        app
+    }
+
+    pub(super) fn toast(&mut self,text:impl Into<String>,colour:Color32) {
+        self.toasts.push(Toast { text: text.into(), colour, born: Instant::now() });
+    }
+
+    pub(super) fn log(&mut self,id:u64,line:String) {
+        // mirror every line into logs/events.log so history outlives the app.
+        // best effort - a sandbox with no directory yet has nowhere to write.
+        if let Some(sandbox) = self.sandboxes.iter().find(|s| s.id() == id) {
+            let _ = sandbox.append_event(&line);
+        }
+        let entries = self.logs.entry(id).or_default();
+        entries.push(line);
+        if entries.len() > MAX_LOG_LINES {
+            entries.remove(0);
+        }
+    }
+
+    // one place to turn a backend Result into a log line and, on failure, a toast
+    pub(super) fn report(&mut self,id:u64,action:&str,result:Result<(),SandboxError>) {
+        match result {
+            Ok(()) => self.log(id,format!("{} ok",action)),
+            Err(error) => {
+                self.log(id,format!("{} failed: {}",action,error));
+                self.toast(format!("{} failed: {}",action,error),theme::DANGER);
+            }
+        }
+    }
+
+    // read sandboxes back off disk on launch. a sandbox that was running
+    // before is gone, so everything comes back as a built, idle sandbox.
+    fn restore_sandboxes(&mut self) {
+        let Ok(mut ids) = PetriSandbox::parse_sandboxes() else {
+            // no sandboxes directory yet is the normal first-run case
+            return;
+        };
+        ids.sort();
+
+        for id in ids {
+            // load_config reads through a sandbox, and the directory is
+            // derived from the id, so build a throwaway to read with first
+            let probe = PetriSandbox::new_sandbox(id,String::new(),blank_config());
+            let Ok(config) = probe.load_config() else { continue };
+            let mut sandbox = PetriSandbox::new_sandbox(id,config.name.clone(),config);
+            // the directory exists; this rebuilds the container and moves the
+            // sandbox from ReadyToCreate to Created
+            let rebuilt = sandbox.create_sandbox().map(|_| ());
+            self.sandboxes.push(sandbox);
+            match rebuilt {
+                Ok(()) => self.log(id,"restored from disk".to_string()),
+                Err(error) => self.log(id,format!("restored, but the container could not be rebuilt: {}",error)),
+            }
+        }
+        // never hand out an id that already owns a directory
+        self.next_id = self.sandboxes.iter().map(|s| s.id()).max().unwrap_or(0) + 1;
+    }
+
+    // ------------------------------------------------- background results
+
+    fn drain_probes(&mut self) {
+        for message in self.prober.poll() {
+            match message {
+                Message::Docker(up) => {
+                    if up && !self.docker_ok {
+                        self.toast("Docker is running - sandboxes are available",theme::OK);
+                    }
+                    self.docker_ok = up;
+                }
+                Message::Probe(probe) => self.apply_probe(probe),
+            }
+        }
+
+        // only containers that exist are worth asking about
+        let watched = self
+            .sandboxes
+            .iter()
+            .filter(|s| matches!(s.process,PetriProcess::Container { .. }))
+            .map(|s| s.id())
+            .collect();
+        self.prober.watch(watched);
+    }
+
+    fn apply_probe(&mut self,probe:crate::processes::probe::Probe) {
+        let id = probe.sandbox_id;
+        let Some(index) = self.sandboxes.iter().position(|s| s.id() == id) else { return };
+        match &probe.status {
+            Some(status) => self.statuses.insert(id,status.clone()),
+            None => self.statuses.remove(&id),
+        };
+
+        if self.sandboxes[index].state() != PetriState::Running {
+            return;
+        }
+        // a probe taken before the latest start describes the previous run
+        if self.started_at.get(&id).is_some_and(|started| probe.taken_at < *started) {
+            return;
+        }
+
+        let alive = matches!(probe.status.as_deref(),Some("running") | Some("paused") | Some("restarting"));
+        if !alive {
+            let result = self.sandboxes[index].mark_ran();
+            self.report(id,"program finished",result);
+            return;
+        }
+
+        let name = PetriProcess::container_name(id);
+        let networked = self.sandboxes[index].config.network_enabled;
+        if let Some(event) = self.monitor.check_sample(&name,probe.stats,networked) {
+            let message = event.message.clone();
+            let severity = event.severity;
+            let isolating = severity.requires_isolation();
+            let result = self.sandboxes[index].handle_risk(event);
+            self.log(id,format!("{} {}",severity.label(),message));
+            // only a critical finding stops the sandbox, so only then is
+            // there an isolation attempt to report
+            if isolating {
+                let sandbox_name = self.sandboxes[index].name().to_string();
+                self.toast(format!("{} isolated: {}",sandbox_name,message),theme::DANGER);
+                self.report(id,"isolate on risk",result);
+            } else if let Err(error) = result {
+                self.log(id,format!("risk handling failed: {}",error));
+            }
+            self.last_severity.insert(id,severity);
+        }
+    }
+
+    fn drain_inspections(&mut self,ctx:&egui::Context) {
+        for outcome in self.inspector.poll() {
+            match outcome {
+                Outcome::Done(report) => {
+                    let verdict = report.verdict();
+                    let watched = report.source == crate::inspect::Source::Watcher;
+                    if watched && verdict != Verdict::Clean {
+                        self.unseen_alerts += 1;
+                        let colour = if verdict == Verdict::Dangerous { theme::DANGER } else { theme::WARN };
+                        self.toast(format!("{}: {}",report.file_name,verdict.headline()),colour);
+                        if self.settings.alert_on_findings {
+                            let urgency = if verdict == Verdict::Dangerous {
+                                egui::UserAttentionType::Critical
+                            } else {
+                                egui::UserAttentionType::Informational
+                            };
+                            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(urgency));
+                        }
+                    }
+                    let id = self.next_report_id;
+                    self.next_report_id += 1;
+                    // newest first; the most worrying one starts expanded
+                    let expanded = verdict != Verdict::Clean;
+                    self.reports.insert(0,ReportEntry { id, report, received: Instant::now(), extract: None, expanded });
+                    self.reports.truncate(MAX_REPORTS);
+                }
+                Outcome::Failed { path,error } => {
+                    self.toast(format!("Could not inspect {}: {}",path.display(),error),theme::DANGER);
+                }
+            }
+        }
+
+        let mut finished = Vec::new();
+        for (index,(report_id,receiver)) in self.extractions.iter().enumerate() {
+            if let Ok(result) = receiver.try_recv() {
+                finished.push((index,*report_id,result));
+            }
+        }
+        for (index,report_id,result) in finished.into_iter().rev() {
+            self.extractions.remove(index);
+            let state = match result {
+                Ok(outcome) => {
+                    self.toast(format!("Extracted {} files",outcome.files),theme::OK);
+                    ExtractState::Done { folder: outcome.folder, files: outcome.files, skipped: outcome.skipped.len() }
+                }
+                Err(error) => {
+                    self.toast(format!("Extraction stopped: {}",error),theme::DANGER);
+                    ExtractState::Failed(error)
+                }
+            };
+            if let Some(entry) = self.reports.iter_mut().find(|e| e.id == report_id) {
+                entry.extract = Some(state);
+            }
+        }
+    }
+
+    // files dropped anywhere on the window go to the inspector
+    fn take_dropped_files(&mut self,ctx:&egui::Context) {
+        let dropped:Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        if !dropped.is_empty() {
+            self.page = Page::Downloads;
+            for path in dropped {
+                self.inspector.inspect(path);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- chrome
+
+    fn sidebar(&mut self,ctx:&egui::Context) {
+        egui::SidePanel::left("nav")
+            .resizable(false)
+            .exact_width(212.0)
+            .frame(egui::Frame::new().fill(theme::SIDEBAR).inner_margin(egui::Margin::same(14)))
+            .show(ctx,|ui| {
+                ui.horizontal(|ui| {
+                    if let Some(logo) = &self.logo {
+                        ui.add(egui::Image::new(egui::load::SizedTexture::from_handle(logo)).fit_to_exact_size(vec2(32.0,32.0)));
+                    }
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        ui.label(RichText::new("Petri").size(20.0).strong().color(theme::TEXT));
+                        ui.label(theme::small_muted("sandbox & downloads"));
+                    });
+                });
+                ui.add_space(18.0);
+
+                let sandbox_count = self.sandboxes.iter().filter(|s| s.state() != PetriState::Destroyed).count();
+                let running = self.sandboxes.iter().filter(|s| s.state() == PetriState::Running).count();
+                let sandbox_badge = if running > 0 { format!("{} running",running) } else { sandbox_count.to_string() };
+                let alerts = self.unseen_alerts;
+                self.nav_item(ui,Page::Sandboxes,"🔬  Sandboxes",Some((sandbox_badge,theme::MUTED)));
+                let alert_badge = (alerts > 0).then(|| (alerts.to_string(),theme::DANGER));
+                self.nav_item(ui,Page::Downloads,"🛡  Downloads",alert_badge);
+                self.nav_item(ui,Page::About,"ℹ  About",None);
+
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui| {
+                    ui.add_space(2.0);
+                    ui.label(theme::small_muted(format!("v{}",env!("CARGO_PKG_VERSION"))));
+                    ui.horizontal(|ui| {
+                        if self.settings.watch_downloads {
+                            theme::dot(ui,theme::OK);
+                            ui.label(theme::small_muted("Watching downloads"));
+                        } else {
+                            theme::dot(ui,theme::MUTED);
+                            ui.label(theme::small_muted("Download watcher off"));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if self.docker_ok {
+                            theme::dot(ui,theme::OK);
+                            ui.label(theme::small_muted("Docker connected"));
+                        } else {
+                            theme::dot(ui,theme::WARN);
+                            ui.label(theme::small_muted("Docker not running"));
+                        }
+                    });
+                });
+            });
+    }
+
+    fn nav_item(&mut self,ui:&mut egui::Ui,page:Page,label:&str,badge:Option<(String,Color32)>) {
+        let selected = self.page == page;
+        // drawn by hand so the label sits on the left like a real sidebar,
+        // with the badge on the right
+        let (rect,response) = ui.allocate_exact_size(vec2(ui.available_width(),38.0),egui::Sense::click());
+        let fill = if selected {
+            theme::ACCENT_DIM.gamma_multiply(0.7)
+        } else if response.hovered() {
+            theme::CARD_RAISED
+        } else {
+            Color32::TRANSPARENT
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect,egui::CornerRadius::same(8),fill);
+        if selected {
+            let bar = egui::Rect::from_min_size(rect.left_top() + vec2(0.0,9.0),vec2(3.0,20.0));
+            painter.rect_filled(bar,egui::CornerRadius::same(2),theme::ACCENT);
+        }
+        let colour = if selected { Color32::WHITE } else { theme::TEXT };
+        painter.text(rect.left_center() + vec2(14.0,0.0),egui::Align2::LEFT_CENTER,label,egui::FontId::proportional(15.0),colour);
+        if let Some((badge,badge_colour)) = badge {
+            painter.text(rect.right_center() - vec2(12.0,0.0),egui::Align2::RIGHT_CENTER,badge,egui::FontId::proportional(12.5),badge_colour);
+        }
+        let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            self.page = page;
+            if page == Page::Downloads {
+                self.unseen_alerts = 0;
+            }
+        }
+    }
+
+    fn toasts(&mut self,ctx:&egui::Context) {
+        self.toasts.retain(|t| t.born.elapsed() < TOAST_LIFETIME);
+        if self.toasts.is_empty() {
+            return;
+        }
+        egui::Area::new(egui::Id::new("toasts"))
+            .anchor(egui::Align2::RIGHT_BOTTOM,vec2(-16.0,-16.0))
+            .order(egui::Order::Foreground)
+            .show(ctx,|ui| {
+                ui.set_max_width(380.0);
+                for toast in self.toasts.iter().rev().take(4) {
+                    egui::Frame::new()
+                        .fill(theme::CARD_RAISED)
+                        .stroke(egui::Stroke::new(1.0_f32,toast.colour.gamma_multiply(0.6)))
+                        .corner_radius(egui::CornerRadius::same(10))
+                        .inner_margin(egui::Margin::symmetric(14,10))
+                        .shadow(egui::epaint::Shadow { offset: [0,4], blur: 16, spread: 0, color: Color32::from_black_alpha(120) })
+                        .show(ui,|ui| {
+                            ui.horizontal(|ui| {
+                                theme::dot(ui,toast.colour);
+                                ui.add(egui::Label::new(RichText::new(&toast.text).color(theme::TEXT)).wrap());
+                            });
+                        });
+                    ui.add_space(6.0);
+                }
+            });
+        // keep fading toasts on schedule even when nothing else happens
+        ctx.request_repaint_after(Duration::from_millis(500));
+    }
+
+    fn about_page(&mut self,ui:&mut egui::Ui) {
+        theme::page_header(ui,"About Petri","What it does, where it keeps things, and what it does not promise.");
+
+        theme::card_frame().show(ui,|ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Two jobs").strong());
+            ui.label("🔬  Sandboxes run a program inside a locked-down Docker container - no network unless granted, read-only system, no root - and freeze it automatically if it does something it should not be able to do.");
+            ui.label("🛡  The download inspector checks files before you open them: zip bombs, path-traversal tricks, programs disguised as documents, archives nobody can look inside, and risky PDF or Office content.");
+            ui.add_space(4.0);
+            ui.label(theme::muted("Neither is antivirus. The inspector knows tricks, not malware: a clean report means none of the tricks, not that a file is safe to run."));
+        });
+        ui.add_space(10.0);
+
+        theme::card_frame().show(ui,|ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Your data").strong());
+            let data = crate::paths::data_dir().clone();
+            ui.horizontal(|ui| {
+                ui.label(theme::muted("Data folder"));
+                if ui.small_button("Open").clicked() {
+                    let _ = std::fs::create_dir_all(&data);
+                    let _ = crate::platform::reveal(&data);
+                }
+                ui.add(egui::Label::new(RichText::new(data.display().to_string()).monospace()).truncate())
+                    .on_hover_text(data.display().to_string());
+            });
+            ui.label(theme::small_muted("Sandboxes, their logs and your settings live here. Set PETRI_HOME to move it."));
+        });
+        ui.add_space(10.0);
+
+        theme::card_frame().show(ui,|ui| {
+            ui.set_width(ui.available_width());
+            ui.label(RichText::new("Credits").strong());
+            // LICENSE section 2: compiled builds must credit Petri visibly
+            ui.label("Petri (c) 2026 PyMite6941");
+            ui.hyperlink_to("github.com/PyMite6941/petri","https://github.com/PyMite6941/petri");
+            ui.label(theme::small_muted("Source-available under the Petri Source-Available License v1.0. Free to download and use; not free to redistribute. The GitHub repository is the only official source of Petri builds."));
+            ui.label(theme::small_muted("Built with egui/eframe, flate2 and sha2 - see NOTICE for third-party licences."));
+        });
+    }
+}
+
+// an empty config, used only to build the throwaway sandbox load_config reads
+// through. immediately replaced by the config read off disk.
 fn blank_config() -> SandboxConfig {
     SandboxConfig {
         name: String::new(),
@@ -96,494 +529,38 @@ fn blank_config() -> SandboxConfig {
     }
 }
 
-pub struct PetriApp {
-    sandboxes:Vec<PetriSandbox>,
-    next_id:u64,
-    // per-sandbox activity log, keyed by sandbox id
-    logs:HashMap<u64,Vec<String>>,
-    // the "+" form is hidden until asked for
-    show_create_form:bool,
-    form_name:String,
-    form_program:String,
-    form_image:String,
-    form_network:bool,
-    form_permissions:Vec<PetriPermissions>,
-    // id -> in-progress rename text. present only while that card is being renamed.
-    renaming:HashMap<u64,String>,
-    last_poll:Instant,
-    docker_ok:bool,
-    monitor:Monitor,
-    // most recent finding per sandbox, so the card can show it
-    last_severity:HashMap<u64,Severity>,
-}
-
-impl PetriApp {
-    pub fn new() -> Self {
-        let mut app = Self {
-            sandboxes: Vec::new(),
-            next_id: 1,
-            logs: HashMap::new(),
-            show_create_form: false,
-            form_name: String::new(),
-            form_program: String::new(),
-            form_image: DEFAULT_IMAGE.to_string(),
-            form_network: false,
-            form_permissions: Vec::new(),
-            renaming: HashMap::new(),
-            last_poll: Instant::now(),
-            docker_ok: PetriProcess::docker_available(),
-            monitor: Monitor::new(),
-            last_severity: HashMap::new(),
-        };
-        app.restore_sandboxes();
-        app
-    }
-
-    // ask docker which containers are actually still running. a sandbox whose
-    // program ended by itself is no longer Running, and the card has to say so.
-    fn poll_running(&mut self) {
-        for index in 0..self.sandboxes.len() {
-            // a frozen sandbox is not making progress, so there is nothing to
-            // poll; its container is still there and still paused.
-            if self.sandboxes[index].state() != PetriState::Running {
-                continue;
-            }
-            let id = self.sandboxes[index].id();
-            if !self.sandboxes[index].process.is_running(id) {
-                let result = self.sandboxes[index].mark_ran();
-                self.report(id,"program finished",result);
-                continue;
-            }
-
-            // still running - ask the monitor whether it looks dangerous
-            let name = PetriProcess::container_name(id);
-            let networked = self.sandboxes[index].config.network_enabled;
-            if let Some(event) = self.monitor.check(&name,networked) {
-                let message = event.message.clone();
-                let severity = event.severity;
-                let isolating = severity.requires_isolation();
-                let result = self.sandboxes[index].handle_risk(event);
-                self.log(id,format!("{} {}",severity.label(),message));
-                // only a critical finding stops the sandbox, so only report
-                // the isolation attempt when one was actually made
-                if isolating {
-                    self.report(id,"isolate on risk",result);
-                } else if let Err(error) = result {
-                    self.log(id,format!("risk handling failed: {}",error));
-                }
-                self.last_severity.insert(id,severity);
-            }
-        }
-    }
-
-    // read sandboxes/ back off disk on launch. a sandbox that was running
-    // before is gone, so everything comes back as a built, idle sandbox.
-    fn restore_sandboxes(&mut self) {
-        let ids = match PetriSandbox::parse_sandboxes() {
-            Ok(ids) => ids,
-            // no sandboxes/ directory yet is the normal first-run case
-            Err(_) => return,
-        };
-
-        let mut sorted = ids;
-        sorted.sort();
-
-        for id in sorted {
-            // load_config needs a sandbox to read through, and the directory
-            // is derived from the id, so build a throwaway to read with first.
-            let probe = PetriSandbox::new_sandbox(id,String::new(),blank_config());
-            let config = match probe.load_config() {
-                Ok(config) => config,
-                Err(_) => continue,
-            };
-
-            let mut sandbox = PetriSandbox::new_sandbox(id,config.name.clone(),config);
-            // the directory already exists; create_dir_all is idempotent and
-            // this moves it out of ReadyToCreate into Created.
-            let _ = sandbox.create_sandbox();
-            self.sandboxes.push(sandbox);
-            self.log(id,"restored from disk".to_string());
-        }
-
-        // never hand out an id that already owns a directory
-        self.next_id = self.sandboxes.iter().map(|s| s.id()).max().unwrap_or(0) + 1;
-    }
-
-    fn log(&mut self,id:u64,line:String) {
-        // mirror every line into logs/events.log so history outlives the app.
-        // best effort - a sandbox with no directory yet has nowhere to write.
-        if let Some(sandbox) = self.sandboxes.iter().find(|s| s.id() == id) {
-            let _ = sandbox.append_event(&line);
-        }
-        let entries = self.logs.entry(id).or_insert_with(Vec::new);
-        entries.push(line);
-        if entries.len() > MAX_LOG_LINES {
-            entries.remove(0);
-        }
-    }
-
-    // one place to turn a backend Result into a log line. the same line goes
-    // to logs/events.log so the history outlives this process.
-    fn report(&mut self,id:u64,action:&str,result:Result<(),SandboxError>) {
-        let line = match result {
-            Ok(()) => format!("{} ok",action),
-            Err(error) => format!("{} failed: {}",action,error),
-        };
-        self.log(id,line);
-    }
-
-    fn create_sandbox(&mut self) {
-        let name = if self.form_name.trim().is_empty() {
-            format!("Sandbox-{}",self.next_id)
-        } else {
-            self.form_name.trim().to_string()
-        };
-        let image = if self.form_image.trim().is_empty() {
-            DEFAULT_IMAGE.to_string()
-        } else {
-            self.form_image.trim().to_string()
-        };
-        let config = SandboxConfig {
-            name,
-            program: self.form_program.trim().to_string(),
-            image,
-            network_enabled: self.form_network,
-            permissions: self.form_permissions.clone(),
-        };
-        let id = self.next_id;
-        // name is passed separately as well as inside the config
-        self.sandboxes.push(PetriSandbox::new_sandbox(id,config.name.clone(),config));
-        self.next_id += 1;
-        self.log(id,"created".to_string());
-
-        self.form_name.clear();
-        self.form_program.clear();
-        self.form_image = DEFAULT_IMAGE.to_string();
-        self.form_network = false;
-        self.form_permissions.clear();
-        self.show_create_form = false;
-    }
-
-    // the "+" panel - builds a SandboxConfig, nothing else
-    fn create_form(&mut self,ui:&mut egui::Ui) {
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.label("New sandbox");
-            egui::Grid::new("create_form").num_columns(2).spacing([12.0,6.0]).show(ui, |ui| {
-                ui.label("Name");
-                ui.text_edit_singleline(&mut self.form_name);
-                ui.end_row();
-
-                ui.label("Program");
-                ui.text_edit_singleline(&mut self.form_program);
-                ui.end_row();
-
-                ui.label("Image");
-                ui.text_edit_singleline(&mut self.form_image)
-                    .on_hover_text("container image the program runs inside");
-                ui.end_row();
-
-                ui.label("Network");
-                let selected_text = if self.form_network { "Enabled" } else { "Disabled" };
-                egui::ComboBox::from_id_salt("form_network").selected_text(selected_text).show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.form_network,false,"Disabled");
-                    ui.selectable_value(&mut self.form_network,true,"Enabled");
-                });
-                ui.end_row();
-            });
-
-            ui.label("Permissions");
-            let granted = self.form_permissions.clone();
-            let (add,remove) = permission_picker(ui,&granted);
-            if let Some(permission) = add {
-                if !self.form_permissions.contains(&permission) {
-                    self.form_permissions.push(permission);
-                }
-            }
-            if let Some(permission) = remove {
-                self.form_permissions.retain(|existing| *existing != permission);
-            }
-
-            ui.horizontal(|ui| {
-                if ui.button("Create").clicked() {
-                    self.create_sandbox();
-                }
-                if ui.button("Cancel").clicked() {
-                    self.show_create_form = false;
-                }
-            });
-        });
-    }
-
-    // one sandbox card. returns true if the user asked to drop it from the list.
-    fn sandbox_card(&mut self,ui:&mut egui::Ui,index:usize) -> bool {
-        let id = self.sandboxes[index].id();
-        let mut drop_from_list = false;
-
-        // read-only look at the disk: is the directory actually built?
-        // this only decides whether a button is offered - it enforces nothing.
-        let directory = self.sandboxes[index].directory().clone();
-        let built = directory.join("files").is_dir() && directory.join("logs").is_dir();
-
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                match self.renaming.get(&id).cloned() {
-                    Some(mut draft) => {
-                        let response = ui.text_edit_singleline(&mut draft);
-                        self.renaming.insert(id,draft.clone());
-                        let commit = ui.button("Save").clicked()
-                            || (response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
-                        if commit {
-                            let trimmed = draft.trim().to_string();
-                            if trimmed.is_empty() {
-                                self.log(id,"rename ignored: name cannot be empty".to_string());
-                            } else {
-                                self.sandboxes[index].set_name(trimmed.clone());
-                                self.sandboxes[index].config.name = trimmed.clone();
-                                self.log(id,format!("renamed to {}",trimmed));
-                            }
-                            self.renaming.remove(&id);
-                        }
-                        if ui.button("Cancel").clicked() {
-                            self.renaming.remove(&id);
-                        }
-                    }
-                    None => {
-                        ui.strong(self.sandboxes[index].name().to_string());
-                        if ui.small_button("Rename").clicked() {
-                            let current = self.sandboxes[index].name().to_string();
-                            self.renaming.insert(id,current);
-                        }
-                    }
-                }
-                ui.separator();
-                ui.label(format!("{:?}",self.sandboxes[index].state()));
-                ui.separator();
-                ui.label(format!("{:?}",self.sandboxes[index].isolate));
-                if !built {
-                    ui.separator();
-                    ui.weak("not built");
-                }
-                if let Some(severity) = self.last_severity.get(&id).copied() {
-                    ui.separator();
-                    let colour = match severity {
-                        Severity::Info => egui::Color32::from_rgb(120,160,220),
-                        Severity::Warning => egui::Color32::from_rgb(220,170,60),
-                        Severity::Critical => egui::Color32::from_rgb(220,80,80),
-                    };
-                    ui.colored_label(colour,severity.label());
-                }
-            });
-
-            egui::Grid::new("card_details").num_columns(2).spacing([12.0,4.0]).show(ui, |ui| {
-                ui.label("Program");
-                let program = self.sandboxes[index].config.program.clone();
-                ui.label(if program.is_empty() { "(none set)".to_string() } else { program });
-                ui.end_row();
-
-                ui.label("Image");
-                ui.label(self.sandboxes[index].config.image.clone());
-                ui.end_row();
-
-                ui.label("Network");
-                ui.label(if self.sandboxes[index].config.network_enabled { "Enabled" } else { "Disabled" });
-                ui.end_row();
-
-                ui.label("Process");
-                let described = self.sandboxes[index].process.describe();
-                match self.sandboxes[index].process.status(id) {
-                    Some(status) => ui.label(format!("{} ({})",described,status)),
-                    None => ui.label(described),
-                };
-                ui.end_row();
-
-                ui.label("Directory");
-                ui.label(format!("{}",directory.display()));
-                ui.end_row();
-            });
-
-            ui.label("Edit permissions");
-            let granted = self.sandboxes[index].config.permissions.clone();
-            let (add,remove) = permission_picker(ui,&granted);
-            if let Some(permission) = add {
-                let result = self.sandboxes[index].add_permissions(permission);
-                self.report(id,&format!("grant {}",permission_label(permission)),result);
-            }
-            if let Some(permission) = remove {
-                let result = self.sandboxes[index].remove_permissions(permission);
-                self.report(id,&format!("revoke {}",permission_label(permission)),result);
-            }
-
-            // ask the state machine what is legal rather than hardcoding it here.
-            // a button only appears when its transition is actually possible.
-            let state = self.sandboxes[index].state();
-            let can_create = state.can_transition(&PetriState::Created);
-            let can_run = state.can_transition(&PetriState::Starting) && built;
-            let can_stop = state.can_transition(&PetriState::Stopping);
-            // borrow rather than move - Isolated is not Copy
-            let can_isolate = self.sandboxes[index].isolate.can_isolate(&state,&Isolated::Isolating);
-
-            ui.horizontal(|ui| {
-                if can_create {
-                    if ui.button("Create").on_hover_text("Build the sandbox directory on disk").clicked() {
-                        let result = self.sandboxes[index].create_sandbox().map(|_| ());
-                        let created = result.is_ok();
-                        self.report(id,"create",result);
-                        // start_sandbox only saves the config when it creates the
-                        // directory itself, so creating from here has to save too
-                        // or the sandbox never persists.
-                        if created {
-                            let saved = self.sandboxes[index].save_config();
-                            self.report(id,"save config",saved);
-                        }
-                    }
-                }
-
-                // Run needs a legal transition AND the directory actually built
-                if can_run {
-                    if ui.button("Run").clicked() {
-                        let result = self.sandboxes[index].start_sandbox();
-                        self.report(id,"run",result);
-                    }
-                } else if state.can_transition(&PetriState::Starting) && !built {
-                    ui.add_enabled(false,egui::Button::new("Run"))
-                        .on_disabled_hover_text("sandbox directory is not built yet - press Create");
-                }
-
-                if can_stop {
-                    if ui.button("Stop").clicked() {
-                        let result = self.sandboxes[index].stop_sandbox();
-                        self.report(id,"stop",result);
-                    }
-                }
-
-                if can_isolate {
-                    if ui.button("Isolate").clicked() {
-                        let result = self.sandboxes[index].isolate_sandbox();
-                        self.report(id,"isolate",result);
-                    }
-                }
-
-                let can_release = self.sandboxes[index]
-                    .isolate
-                    .can_isolate(&state,&Isolated::NotIsolated);
-                if can_release {
-                    if ui.button("Continue")
-                        .on_hover_text("release the sandbox and let it run again")
-                        .clicked()
-                    {
-                        let result = self.sandboxes[index].release_sandbox();
-                        self.report(id,"continue",result);
-                    }
-                }
-
-                if state == PetriState::Running {
-                    if ui.button("Test risk")
-                        .on_hover_text("fire a fake risk to prove isolate-on-risk works")
-                        .clicked()
-                    {
-                        self.monitor.force_trigger = true;
-                    }
-                }
-
-                // destroy is always offered
-                if ui.button("Destroy").clicked() {
-                    let result = self.sandboxes[index].destroy_sandbox();
-                    self.report(id,"destroy",result);
-                }
-
-                if ui.button("Open Directory").clicked() {
-                    let path = format!("{}",self.sandboxes[index].directory().display());
-                    self.log(id,format!("directory: {}",path));
-                }
-
-                if state == PetriState::Destroyed {
-                    if ui.button("Remove from list").clicked() {
-                        drop_from_list = true;
-                    }
-                }
-            });
-
-            ui.label("Logs:");
-            egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
-                match self.logs.get(&id) {
-                    Some(entries) if !entries.is_empty() => {
-                        for entry in entries {
-                            ui.label(entry);
-                        }
-                    }
-                    _ => {
-                        ui.weak("no activity yet");
-                    }
-                }
-            });
-        });
-
-        drop_from_list
-    }
-}
-
 impl eframe::App for PetriApp {
     fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame) {
-        // immediate mode only redraws on input, so ask for a wake-up or a
-        // container that exits with the window idle would never be noticed
-        if self.last_poll.elapsed() >= POLL_INTERVAL {
-            self.last_poll = Instant::now();
-            self.poll_running();
-        }
-        ctx.request_repaint_after(POLL_INTERVAL);
+        self.drain_probes();
+        self.drain_inspections(ctx);
+        self.take_dropped_files(ctx);
+        // the probe thread wakes the UI when it has news, but a slow tick
+        // keeps relative times and spinners honest
+        ctx.request_repaint_after(Duration::from_secs(1));
 
-        egui::TopBottomPanel::top("header").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("Petri Sandboxes");
-                if !self.docker_ok {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(220,120,60),
-                        "docker unavailable - sandboxes cannot be created",
-                    ).on_hover_text("start the docker daemon, then restart Petri");
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button("[]").on_hover_text("Sandboxes root: sandboxes/").clicked() {
-                        self.show_create_form = false;
-                    }
-                    if ui.button("+").on_hover_text("New sandbox").clicked() {
-                        self.show_create_form = !self.show_create_form;
+        self.sidebar(ctx);
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(theme::BG).inner_margin(egui::Margin::symmetric(28,20)))
+            .show(ctx,|ui| {
+                // measured outside the scroll area: a vertical scroll area
+                // grows sideways to fit anything too wide, and remembers it,
+                // so a width taken from inside can only ever ratchet up
+                let width = ui.available_width().min(1000.0);
+                egui::ScrollArea::vertical().auto_shrink([false,false]).show(ui,|ui| {
+                    ui.set_max_width(width);
+                    match self.page {
+                        Page::Sandboxes => self.sandboxes_page(ui),
+                        Page::Downloads => self.downloads_page(ui),
+                        Page::About => self.about_page(ui),
                     }
                 });
             });
-        });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            if self.show_create_form {
-                self.create_form(ui);
-                ui.separator();
-            }
-
-            if self.sandboxes.is_empty() {
-                ui.weak("No sandboxes yet. Use + to create one.");
-                return;
-            }
-
-            // every sandbox is shown expanded - they run independently,
-            // so none of them has to be closed for another to be used.
-            let mut drop_index:Option<usize> = None;
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for index in 0..self.sandboxes.len() {
-                    let id = self.sandboxes[index].id();
-                    let dropped = ui.push_id(id, |ui| self.sandbox_card(ui,index)).inner;
-                    if dropped {
-                        drop_index = Some(index);
-                    }
-                    ui.add_space(6.0);
-                }
-            });
-
-            if let Some(index) = drop_index {
-                let id = self.sandboxes[index].id();
-                self.monitor.forget(&PetriProcess::container_name(id));
-                self.sandboxes.remove(index);
-                self.logs.remove(&id);
-                self.last_severity.remove(&id);
-            }
-        });
+        self.create_modal(ctx);
+        self.destroy_modal(ctx);
+        self.delete_modal(ctx);
+        self.drop_overlay(ctx);
+        self.toasts(ctx);
     }
 }

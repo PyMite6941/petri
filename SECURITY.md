@@ -1,7 +1,15 @@
 # Security
 
 Petri is an unfinished containment lab for **benign, self-written** malware
-simulations. Treat everything here as experimental.
+simulations, plus a download inspector that checks files before you open them.
+Treat everything here as experimental.
+
+## The download inspector is not antivirus
+
+It detects *tricks* - zip bombs, path traversal, disguised programs,
+uninspectable archives, risky PDF and Office content - not malware. A clean
+report means none of those tricks were found, not that a file is safe to run.
+Its exact rules and known gaps are in `docs/DOWNLOAD-INSPECTOR.md`.
 
 ## Do not put real malware in it
 
@@ -21,9 +29,16 @@ its own merits.
 
 ## Reporting a vulnerability
 
-The bug class that matters most here is **containment escape** — anything that
-lets a sandboxed process touch the host filesystem, network, registry or
-processes outside its sandbox directory.
+Two bug classes matter most here:
+
+- **Containment escape** — anything that lets a sandboxed process touch the
+  host filesystem, network, registry or processes outside its sandbox
+  directory.
+- **Inspector or extractor bypass** — a file that does one of the things in
+  `docs/DOWNLOAD-INSPECTOR.md` (expands past the budget, writes outside the
+  extraction folder, hides a program behind a harmless name...) without Petri
+  flagging it, or that makes *Extract safely* write somewhere it shouldn't.
+  Describe how to build the file; please don't attach a live sample.
 
 Report those **privately**, not in a public issue:
 
@@ -45,6 +60,8 @@ no guaranteed reply.
 
 ## Supported versions
 
-Only the current `master` of <https://github.com/PyMite6941/petri>. Copies of
-Petri obtained anywhere else are unauthorized (`LICENSE` §3), unsupported, and
-may have been modified.
+Only the current `master` of <https://github.com/PyMite6941/petri> and the
+latest build on its Releases page. Copies of Petri obtained anywhere else are
+unauthorized (`LICENSE` §3), unsupported, and may have been modified - which,
+for a security tool, is the worst kind of copy to trust. Check a downloaded
+build against the release's `SHA256SUMS.txt`.

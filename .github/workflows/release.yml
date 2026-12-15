@@ -1,0 +1,72 @@
+# Push a tag like v0.2.0 and this builds the downloads and attaches them to a
+# GitHub Release on this repository - the only place Petri builds may be
+# published (LICENSE section 3).
+#
+# The WiX v7 step accepts the WiX OSMF EULA on the runner. That is a decision
+# for the repository owner: read https://wixtoolset.org/osmf/ before tagging a
+# release, or delete the MSI step and ship only the portable zip.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install WiX
+        run: |
+          dotnet tool install --global wix --version 7.*
+          wix eula accept wix7
+      - name: Build zip and installer
+        run: powershell -ExecutionPolicy Bypass -File packaging\windows\build.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/package/*.zip
+            dist/package/*.msi
+
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libgtk-3-dev libwayland-dev
+      - name: Build tarball
+        run: |
+          cargo build --release --locked
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          stage="Petri-$version-linux-x64"
+          mkdir -p "$stage/packaging/linux"
+          cp dist/release/petri LICENSE NOTICE README.md "$stage/"
+          cp packaging/linux/petri.desktop packaging/linux/install.sh packaging/linux/uninstall.sh "$stage/packaging/linux/"
+          mkdir -p dist/package
+          tar czf "dist/package/$stage.tar.gz" "$stage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/package/*.tar.gz
+
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: out/*
+          generate_release_notes: true
