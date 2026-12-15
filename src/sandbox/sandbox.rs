@@ -55,7 +55,7 @@ impl PetriSandbox {
             config,
             state:PetriState::ReadyToCreate,
             isolate:Isolated::NotIsolated,
-            directory:PathBuf::from(format!("sandboxes/sandbox-{}",id)),
+            directory:crate::paths::sandboxes_dir().join(format!("sandbox-{}",id)),
             process:PetriProcess::None,
         }
     }
@@ -109,7 +109,7 @@ impl PetriSandbox {
     }
 
     pub fn parse_sandboxes() -> Result<Vec<u64>,SandboxError> {
-        let entry = fs::read_dir("sandboxes")?;
+        let entry = fs::read_dir(crate::paths::sandboxes_dir())?;
         let mut ids = Vec::new();
         for item in entry {
             let item = match item {Ok(e)=>e,Err(_)=>continue};

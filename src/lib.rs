@@ -1,3 +1,9 @@
+pub mod icon;
+pub mod icon_art;
+pub mod inspect;
+pub mod paths;
+pub mod platform;
 pub mod processes;
 pub mod sandbox;
+pub mod settings;
 pub mod ui;

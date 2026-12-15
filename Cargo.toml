@@ -3,7 +3,7 @@ name = "petri"
 version = "0.1.0"
 edition = "2024"
 authors = ["PyMite6941"]
-description = "A defensive Linux sandbox manager. Work in progress."
+description = "Sandbox manager and download inspector: run programs in locked-down containers, and catch zip bombs and disguised programs before you open them."
 readme = "README.md"
 repository = "https://github.com/PyMite6941/petri"
 license-file = "LICENSE"
@@ -14,7 +14,13 @@ publish = false
 
 [dependencies]
 eframe = "0.32"
+flate2 = "1.1.11"
+rfd = "0.18.0"
 serde = { version = "1", features = ["derive"] }
+sha2 = "0.11.3"
 toml = "0.8"
 
 [lib]
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1.34"

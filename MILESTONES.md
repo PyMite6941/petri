@@ -47,6 +47,20 @@ back in.
       challenge on the CTF site ("what does this do / find the marker"), closing
       the loop with the website work.
 
+- [ ] **M9 — It installs like an app.** A Windows `.exe` with its own icon and
+      no console window, a per-user `.msi` with a Start-menu shortcut that pins
+      to the taskbar, and a Linux launcher. Data lives in the per-user data
+      folder, not the working directory. *Status: exe and portable zip
+      verified on Windows 11; `.msi` written but not yet built (WiX EULA
+      pending); Linux build compile-checked and install script syntax-checked, but
+      neither run on a Linux desktop yet.*
+- [ ] **M10 — Downloads are checked before they are opened.** The inspector
+      catches zip bombs (ratio, overlap, lying sizes, nesting, budget), path
+      traversal, disguised programs and uninspectable archives; safe extract
+      refuses what it should and cleans up after itself; the Downloads watcher
+      inspects new files on its own. *Status: implemented, 27 tests, verified
+      against a real 600 MB bomb in the running app.*
+
 ## Accountability rules
 
 - Green boxes require **working code in the repo**, verified, not intentions.
@@ -91,3 +105,20 @@ back in.
   failure. 15 unit tests plus an end-to-end pass against real Docker.
   README and SECURITY.md corrected: they claimed no isolation, which is no
   longer true. M1-M4 effectively closed; M5 (behavioural report) open.
+- 2026-12-14 — Petri becomes an installable app and grows a second job.
+  Windows support: the Docker layer no longer depends on unix-only APIs,
+  docker is called without flashing console windows, the release exe is a GUI
+  program with an icon drawn in code (`icon_art.rs`, shared with `build.rs`)
+  and version info, and it sets an AppUserModelID so a pinned taskbar icon and
+  the window are one button. Data moved to the per-user data folder
+  (`PETRI_HOME` overrides; an existing `./sandboxes` keeps working). Packaging:
+  WiX installer definition and build script, Linux `.desktop` + install
+  scripts, CI on Windows and Linux, and a tag-triggered release workflow.
+  New: the download inspector (`src/inspect/`) - zip/tar/gzip parsed by hand,
+  sizes measured under a shared 4 GB budget, overlap and lying-size detection,
+  nesting limit, name and content tricks, safe extraction that copies the
+  mark-of-the-web on Windows, a Downloads watcher, and `petri inspect` /
+  `petri extract` on the command line. The UI was rebuilt: sidebar, dark lab
+  theme, status pills, modals for destructive actions, toasts, drag and drop,
+  and docker polling moved to a background thread so the window no longer
+  stalls. Renames now persist. 46 tests (was 15). M9 partly open, M10 done.

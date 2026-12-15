@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Petri's Windows installer (WiX Toolset v4 schema or later; built with v7).
+  Build it with packaging/windows/build.ps1, not by hand - the script passes
+  the version, the exe and the icon in.
+
+  Per-user install: no administrator prompt, installs to
+  %LOCALAPPDATA%\Programs\Petri, and uninstalls cleanly from Settings > Apps.
+  The Start-menu shortcut carries the same AppUserModelID the app sets at
+  startup, so a pinned taskbar icon and the running window are one button.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+      Name="Petri"
+      Manufacturer="PyMite6941"
+      Version="$(var.Version)"
+      UpgradeCode="7C3E9B52-5D1A-4E8F-9A6B-2F4D8C1E0B37"
+      Scope="perUser"
+      Compressed="yes">
+
+    <SummaryInformation Description="Petri - sandbox manager and download inspector" />
+
+    <!-- installing a new version replaces the old one in place -->
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Petri is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="PetriIcon" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="PetriIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/PyMite6941/petri" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/PyMite6941/petri#readme" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- msiexec /i Petri.msi DESKTOPSHORTCUT=1 also puts one on the desktop -->
+    <Property Id="DESKTOPSHORTCUT" Secure="yes" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="UserProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Petri" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
+
+    <!-- per-user components use an HKCU value as their key path -->
+    <Component Id="App" Directory="INSTALLFOLDER" Guid="3F6A2C1D-8B4E-4D7A-9C2B-6E1F0A5D3B71">
+      <File Id="PetriExe" Source="$(var.ExePath)" Name="petri.exe" />
+      <!-- LICENSE section 2: a compiled copy ships with its licence and credit -->
+      <File Id="License" Source="$(var.RepoRoot)\LICENSE" Name="LICENSE.txt" />
+      <File Id="Notice" Source="$(var.RepoRoot)\NOTICE" Name="NOTICE.txt" />
+      <RegistryValue Root="HKCU" Key="Software\PyMite6941\Petri" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+      <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+    </Component>
+
+    <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Guid="A1D4E7B2-3C5F-4A8E-B6D9-0F2C4E6A8B13">
+      <Shortcut
+          Id="PetriStartMenu"
+          Name="Petri"
+          Description="Sandbox manager and download inspector"
+          Target="[INSTALLFOLDER]petri.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="PetriIcon">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="PyMite6941.Petri" />
+      </Shortcut>
+      <RegistryValue Root="HKCU" Key="Software\PyMite6941\Petri" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="5B8E1F3A-7D2C-4B9E-8A1F-3C6D9E2B4A57" Condition="DESKTOPSHORTCUT">
+      <Shortcut
+          Id="PetriDesktop"
+          Name="Petri"
+          Description="Sandbox manager and download inspector"
+          Target="[INSTALLFOLDER]petri.exe"
+          WorkingDirectory="INSTALLFOLDER"
+          Icon="PetriIcon">
+        <ShortcutProperty Key="System.AppUserModel.ID" Value="PyMite6941.Petri" />
+      </Shortcut>
+      <RegistryValue Root="HKCU" Key="Software\PyMite6941\Petri" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+    </Component>
+
+    <!-- right-click any file > "Inspect with Petri" (under "Show more options" on Windows 11) -->
+    <Component Id="ContextMenu" Directory="INSTALLFOLDER" Guid="9E2B7C4D-1A6F-4E3B-8D5C-7F0A2B4C6E89">
+      <RegistryKey Root="HKCU" Key="Software\Classes\*\shell\PetriInspect">
+        <RegistryValue Type="string" Value="Inspect with Petri" />
+        <RegistryValue Name="Icon" Type="string" Value="[INSTALLFOLDER]petri.exe,0" />
+        <RegistryValue Key="command" Type="string" Value="&quot;[INSTALLFOLDER]petri.exe&quot; --open &quot;%1&quot;" KeyPath="yes" />
+      </RegistryKey>
+    </Component>
+
+    <Feature Id="Main" Title="Petri" Level="1">
+      <ComponentRef Id="App" />
+      <ComponentRef Id="StartMenuShortcut" />
+      <ComponentRef Id="DesktopShortcut" />
+      <ComponentRef Id="ContextMenu" />
+    </Feature>
+  </Package>
+</Wix>

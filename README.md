@@ -1,21 +1,114 @@
 # Petri
 
-A **defensive Linux sandbox manager**. Create a sandbox, choose what it's
-allowed to do, run a program inside a container, and watch it. If something
-looks wrong, Petri isolates the container immediately, records the event, and
-lets you decide whether to release it or destroy it.
+**A sandbox manager and download inspector.** Petri does two things:
 
-Written in Rust, with an [egui](https://github.com/emilk/egui) desktop UI and
-Docker as the containment boundary. Linux first; Windows later.
+- **Checks downloads before you open them.** Drop a file on the window, or let
+  Petri watch your Downloads folder, and it tells you in plain language whether
+  the file is using one of the tricks that make downloads dangerous: zip bombs,
+  path-traversal ("zip slip") archives, programs disguised as documents,
+  archives nobody can look inside, and risky PDF or Office content. Nothing is
+  opened or run — Petri only reads the bytes.
+- **Runs programs in a sealed container.** Create a sandbox, choose what it is
+  allowed to do, run a program inside Docker, and watch it. If it does something
+  it should not be *able* to do, Petri freezes it instantly and lets you decide
+  whether to release it or destroy it.
+
+Written in Rust with an [egui](https://github.com/emilk/egui) desktop UI.
+Installs as a normal app on **Windows** and **Linux** — Start menu / app menu
+entry, pinnable to the taskbar or dock.
+
+> Petri is **not antivirus**. The inspector knows tricks, not malware: a clean
+> report means "none of the tricks it checks for", not "safe to run".
 
 ---
 
-## State of the project
+## Install
 
-**It works, and it contains.** Create → run → isolate → release → stop →
-destroy all function from the GUI, backed by real containers.
+**Windows** — download from the
+[Releases page](https://github.com/PyMite6941/petri/releases):
 
-Verified on WSL2 (Docker 29.1.3), with a program running inside a sandbox:
+| File | What it is |
+|---|---|
+| `Petri-<version>-windows-x64.msi` | Installer. Per-user, no admin prompt. Adds a Start-menu entry and a right-click **Inspect with Petri** on every file. |
+| `Petri-<version>-windows-x64.zip` | Portable. Unzip anywhere, run `petri.exe`. |
+
+To pin it: open Petri, right-click its taskbar icon → **Pin to taskbar** (or
+right-click it in the Start menu). The installer stamps the shortcut with the
+same app ID the window uses, so the pinned icon and the running window are one
+button.
+
+**Linux** — download the `.tar.gz`, unpack it, and run:
+
+```bash
+./packaging/linux/install.sh ./petri
+```
+
+That installs to `~/.local/bin`, adds Petri to your applications menu (and to
+*Open With* for archives, programs and PDFs), with no root needed. Pin it from
+your dock like any other app. `uninstall.sh` reverses it.
+
+**From source**, on either platform: see [docs/INSTALL.md](docs/INSTALL.md).
+
+**Sandboxes need Docker** (Docker Desktop on Windows/macOS, the docker service
+on Linux). The download inspector works without it.
+
+---
+
+## The download inspector
+
+What it catches, and how:
+
+| Trick | What Petri does |
+|---|---|
+| **Compression bombs** — a small file that expands to gigabytes | Measures the real size by *decompressing* under a hard 4 GB budget, never by trusting the archive's own size fields. 100× expansion on a big entry is a warning; 500× is dangerous; running out of budget is dangerous. |
+| **Overlapping-entry bombs** — many entries sharing the same compressed bytes | Maps where every entry's data sits in the file. Overlap is something no normal tool produces. |
+| **Lying size fields** | An entry that decompresses to more than it declares is flagged. |
+| **Recursive bombs** (archives in archives in archives) | Follows nested zip / gzip / tar up to 3 levels, sharing one budget across all of them. Deeper nesting is itself flagged. |
+| **Path traversal / zip slip** — entries named `../../something` or `C:\...` | Flagged as dangerous. Petri's own extractor refuses such names rather than "repairing" them. |
+| **Links and device files in tar archives** | Links that point outside the archive are dangerous; device files are a warning. |
+| **Disguised programs** — `invoice.pdf.exe`, right-to-left override characters, a `.jpg` that is really a Windows program | Compares the name against the file's actual first bytes, inside archives too. |
+| **Uninspectable content** — password-protected entries, 7z/RAR/xz | Warns: if Petri can't see inside, neither can your antivirus — that's why attackers use it. |
+| **Active content** — PDF `/Launch` and JavaScript, Office macros (`vbaProject.bin`) | Flagged with what it means and what to do. |
+| **Disk images** (`.iso`, `.img`, `.vhd`) | Warns: they're a common way to dodge the "downloaded from the internet" warning. |
+
+Each result gets a verdict — **Clean**, **Caution** or **Dangerous** — and from
+the result card you can:
+
+- **Extract safely** (zip, tar, tar.gz, gz): into a *new* folder, never
+  overwriting anything, skipping links and unsafe names, with every byte
+  counted against the budget. If it's stopped part way, the half-extracted
+  folder is deleted. On Windows the "downloaded from the internet" mark is
+  copied onto every extracted file, so SmartScreen still warns before anything
+  inside runs. Petri refuses to extract a file it judged dangerous.
+- **Open in a sandbox** — copy the file into a sandbox's `files/` folder
+  (`/work` inside the container).
+- **Copy the SHA-256** to look the file up on a service like VirusTotal.
+- **Delete** it.
+
+The **Downloads watcher** (on by default) inspects each new file in your
+Downloads folder once the browser finishes writing it, and flashes the taskbar
+if something looks wrong.
+
+Full detail, including the exact thresholds: [docs/DOWNLOAD-INSPECTOR.md](docs/DOWNLOAD-INSPECTOR.md).
+
+### Command line
+
+The same inspector is available from a terminal:
+
+```text
+petri inspect <file>...        check files; exit code 0 clean, 1 caution, 2 dangerous, 3 unreadable
+petri extract <file> [folder]  inspect, then extract safely
+petri --open <file>...         open the window with these files already being inspected
+petri --data-dir               where Petri keeps its data
+```
+
+---
+
+## Sandboxes
+
+Create a sandbox, grant only what the program needs, and run it inside a Docker
+container. Verified on WSL2 (Docker 29.1.3), with a program running inside a
+sandbox:
 
 | Check | Result |
 |---|---|
@@ -28,55 +121,42 @@ Verified on WSL2 (Docker 29.1.3), with a program running inside a sandbox:
 The enforcement is the Linux kernel's, not Petri's. There's no runtime check to
 race or bypass, and it holds whether or not Petri is still running.
 
-**What that claim does not cover.** This has been tested on WSL2, which is not
-bare-metal Linux — container behaviour differs enough that you should verify on
-real Linux before relying on it. seccomp and AppArmor profiles are not written
-yet, so this is *contained*, not *hardened*. And it is a personal project by
-someone learning Rust, not audited software. Don't put anything genuinely
-hostile in it.
+### How it works
 
----
-
-## How it works
-
-**Containers are created with the sandbox, not when it runs.** `create` builds
-the container; `run` starts it. So `Created` means something real on both sides.
+**Containers are created with the sandbox, not when it runs.** Building a
+sandbox creates the container; Run starts it.
 
 | Petri | Docker |
 |---|---|
-| `create_sandbox` | `docker create` |
-| `start_sandbox` | `docker start` |
-| `stop_sandbox` | `docker stop -t 5` |
-| `isolate_sandbox` | `docker pause` |
-| `release_sandbox` | `docker unpause` |
-| `destroy_sandbox` | `docker rm -f` + delete `files/` |
+| Build | `docker create` |
+| Run | `docker start` |
+| Stop | `docker stop -t 5` |
+| Isolate | `docker pause` |
+| Release | `docker unpause` |
+| Destroy | `docker rm -f` + delete `files/` |
 
 `docker pause` uses the freezer cgroup: every process in the container is
 suspended mid-syscall. There's no window to race, which is why it's the isolate
 primitive rather than disconnecting a network.
 
-**Permissions become container flags.** `NetworkAccess` controls
-`--network none`; `WriteFiles` controls `--read-only`. Always applied:
+**Permissions become container flags.** `NetworkAccess` (with Network enabled)
+removes `--network none`; `WriteFiles` removes `--read-only`. Always applied:
 `--cap-drop ALL`, `--security-opt no-new-privileges`, `--memory 256m`,
-`--pids-limit 128`, and `--user <owner of the mount>` so nothing runs as root.
+`--pids-limit 128`, and a non-root `--user`. Permission changes take effect
+when the container is next rebuilt (on restart).
 
-**Isolation is a separate axis from the lifecycle.** `Created → Starting →
-Running → Stopping → Stopped → Ran → Destroyed` is one machine;
-`NotIsolated → Isolating → Isolated` is another. A risk detected while running
-forces isolation without disturbing the run state, and release reverses it.
+**Isolation is a separate axis from the lifecycle.** A risk detected while
+running forces isolation without disturbing the run state, and release
+reverses it.
 
-**Sandboxes survive a restart.** Config persists to `config.toml`; on launch
-Petri scans `sandboxes/`, reloads each one, and rebuilds its container.
-`events.log` and `security.log` live in `logs/`, which deliberately survives
-destroy — the record of what a sandbox did has to outlive the sandbox.
+**Sandboxes survive a restart**, and **containers cannot outlive Petri** —
+`Drop` removes the container on normal exit, early return, and panic. Logs live
+in `logs/`, which deliberately survives destroy.
 
-**Containers cannot outlive Petri.** A container belongs to `dockerd`, not to
-the process that made it, so `Drop` on `PetriSandbox` removes it. That runs on
-normal exit, on early return, and on panic.
+### Monitoring
 
-## Monitoring
-
-One `docker stats` sample per second per running sandbox, turned into findings:
+A background thread samples `docker stats` once a second per running sandbox
+(so the window never waits on Docker), and the samples become findings:
 
 | Signal | Warning | Critical |
 |---|---|---|
@@ -85,67 +165,73 @@ One `docker stats` sample per second per running sandbox, turned into findings:
 | Processes | ≥64 | ≥96 of the 128 limit, sustained — fork bomb |
 | Network on a sandbox with none | — | **any traffic at all** |
 
-Only evidence that the sandbox is doing something it should not be *able* to do
-earns an automatic isolation. Expensive is not the same as dangerous: a
-legitimate compute task sits at ~98% CPU, and freezing it mid-run means the work
-never finishes. That is a broken sandbox, not a secure one.
+**Info** is recorded, **Warning** is shown on the card and the sandbox keeps
+running, **Critical** isolates automatically. Only evidence that a sandbox is
+doing something it should not be *able* to do earns an isolation — a busy
+compute task is not an attack, and a tool that isolates on every twitch gets
+ignored.
 
-Severity decides the response, and that rule lives on the enum rather than at
-each call site:
+---
 
-- **Info** — recorded only
-- **Warning** — logged and shown on the card, the sandbox keeps running
-- **Critical** — isolated automatically
+## What is and isn't verified
 
-A warning deliberately doesn't stop anything. A tool that isolates on every
-twitch gets ignored, and an ignored alarm is worse than none.
+| Claim | Status |
+|---|---|
+| Inspector catches every trick in the table above | **Tested** — 27 unit tests build each hostile file from scratch in memory; checked against a real 600 MB zip bomb in the running app |
+| Safe extraction refuses traversal, enforces the budget, cleans up | **Tested** |
+| Windows `.exe` runs, has its icon and version info, no console window | **Verified** on Windows 11 |
+| Portable Windows zip builds | **Verified** |
+| Windows `.msi` installer | **Written, not yet built** — WiX v7 requires its maintainer-fee EULA to be accepted first |
+| Linux build | **Compile-checked** for `x86_64-unknown-linux-gnu`, no warnings; not yet run on a Linux desktop |
+| Linux install script / `.desktop` entry | **Written**, shell syntax checked; not yet run on a Linux desktop |
+| `petri --open <file>` (the right-click entry's command) | **Verified** — opens straight to the result |
+| Container containment | **Verified on WSL2**, not bare-metal Linux; not yet verified with Docker Desktop on native Windows |
+| seccomp / AppArmor profiles | **Not written** — this is *contained*, not *hardened* |
 
-The network rule is the one that matters most: it isn't "too much traffic", it's
-traffic that should be physically impossible. That's a containment failure, and
-no amount of it is acceptable.
+It is a personal project by someone learning Rust, not audited software. Don't
+put anything genuinely hostile in a sandbox. See [SECURITY.md](SECURITY.md).
+
+---
+
+## Where things live
+
+| Platform | Data folder |
+|---|---|
+| Windows | `%LOCALAPPDATA%\Petri` |
+| Linux | `$XDG_DATA_HOME/petri` (usually `~/.local/share/petri`) |
+| macOS | `~/Library/Application Support/Petri` |
+
+Set `PETRI_HOME` to use somewhere else. A checkout that already has a
+`sandboxes/` folder in the working directory (from before this change) keeps
+using it, so nothing goes missing on upgrade.
 
 ## Repo layout
 
 | Path | What it is |
 |---|---|
-| `src/main.rs` | eframe entry point |
-| `src/ui/app.rs` | the window — one card per sandbox, since sandboxes run independently |
-| `src/ui/ui_display.rs` | `Display` for `SandboxError` |
-| `src/sandbox/state.rs` | `PetriState`, `Isolated`, `PetriPermissions`, `SandboxError` |
-| `src/sandbox/sandbox.rs` | `PetriSandbox` — lifecycle, config, persistence, risk response |
-| `src/processes/processes.rs` | `PetriProcess` — the Docker layer |
-| `src/processes/monitor.rs` | `Monitor`, `SecurityEvent`, `Severity` — the rules |
+| `src/main.rs` | entry point: the window, or a command-line subcommand |
+| `src/ui/` | `app.rs` (shell, sidebar, background results), `sandboxes.rs`, `downloads.rs`, `theme.rs` |
+| `src/inspect/` | the download inspector: `zip.rs`, `tar.rs` (tar + gzip), `magic.rs` (file types, PDF), `names.rs` (name tricks), `extract.rs` (safe extraction), `service.rs` (worker + Downloads watcher), `tests.rs` |
+| `src/sandbox/` | `PetriSandbox` lifecycle, config, persistence, risk response; the state machines |
+| `src/processes/` | the Docker layer, the monitor rules, and the background `probe` thread |
+| `src/icon_art.rs` | the icon, drawn in code — shared by the window, the `.exe` (via `build.rs`) and the installers |
+| `src/paths.rs`, `src/platform.rs`, `src/settings.rs` | data folder, per-OS behaviour, saved preferences |
+| `packaging/` | Windows installer (`Petri.wxs`, `build.ps1`) and Linux launcher + install scripts |
+| `docs/` | install guide and the inspector's full rules |
 | `MILESTONES.md` | milestones and the dated log |
 
-## Build and run
+## Build and test
 
 ```bash
-cargo run
+cargo run          # the app
+cargo test         # 46 tests: monitor rules, parsers, icon, and the inspector
 ```
 
-Rust 2024, stable. Dependencies: `eframe` 0.32, `serde`, `toml`. Docker must be
-installed and its daemon running — Petri warns in the header if it isn't.
+Rust 2024, stable. Under **WSLg**, run as `LIBGL_ALWAYS_SOFTWARE=1 cargo run` —
+WSLg advertises GPU support, Mesa tries Zink, finds no usable device, and the
+event loop dies; llvmpipe avoids that path.
 
-**Under WSLg**, run it as:
-
-```bash
-LIBGL_ALWAYS_SOFTWARE=1 cargo run
-```
-
-WSLg advertises GPU support, so Mesa tries Zink (OpenGL on Vulkan), finds no
-usable device, and the event loop dies on a broken pipe. Forcing llvmpipe skips
-that path entirely; egui is light enough that software rendering is fine.
-
-## Tests
-
-```bash
-cargo test
-```
-
-15 unit tests over the monitor rules, the stats parsers, and the shell-style
-program splitter. The lifecycle has also been exercised end to end against real
-Docker — create, exit detection, destroy-from-Created, config round-trip, `Drop`
-removing the container, and a busy container being flagged then released.
+Packaging: [docs/INSTALL.md](docs/INSTALL.md).
 
 ---
 
@@ -154,24 +240,22 @@ removing the container, and a busy container being flagged then released.
 Petri is **source-available, not open source**. You can download it for free,
 run it, read it, modify it privately, and quote bits of it with credit. You may
 **not** redistribute it — no mirrors, no re-uploads, no package registries, no
-selling it. [github.com/PyMite6941/petri](https://github.com/PyMite6941/petri)
-is the only authorized place to get it. GitHub forks are fine; taking it
-somewhere else is not. If you copy code out of it, credit it visibly and link
-back — the exact wording is in [NOTICE](NOTICE).
+selling it, and no passing on builds or installers you made.
+[github.com/PyMite6941/petri](https://github.com/PyMite6941/petri) — including
+its Releases page — is the only authorized place to get it. GitHub forks are
+fine; taking it somewhere else is not. If you copy code out of it, credit it
+visibly and link back — the exact wording is in [NOTICE](NOTICE).
 
 Full terms: [LICENSE](LICENSE). This is a custom license, so GitHub shows it as
 "Other" — don't assume MIT.
 
 ## No contributors
 
-**This project accepts no contributions and never will.** One author, on
-purpose. Pull requests get closed unmerged, patches aren't accepted, and there
-are no maintainer slots. The point of Petri is that I build it myself, and I
-can't vouch for containment code I didn't write.
-
+**This project accepts no contributions and never will.** Pull requests get
+closed unmerged, patches aren't accepted, and there are no maintainer slots.
 Bug reports are welcome — describe the behavior, not the patch. Containment
-escapes go through [SECURITY.md](SECURITY.md), privately. The full policy is in
-[CONTRIBUTING.md](CONTRIBUTING.md).
+escapes and inspector bypasses go through [SECURITY.md](SECURITY.md),
+privately. The full policy is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

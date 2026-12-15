@@ -1,6 +1,6 @@
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
-use std::process::{Child,Command};
+use std::process::Child;
+use crate::platform;
 use crate::sandbox::sandbox::SandboxConfig;
 use crate::sandbox::state::{PetriPermissions,SandboxError};
 
@@ -48,6 +48,32 @@ fn split_program(program:&str) -> Vec<String> {
     parts
 }
 
+// canonicalize on Windows returns the \\?\C:\... long-path form, which docker
+// does not understand. strip it back to an ordinary drive path.
+fn host_path(path:&Path) -> String {
+    let text = path.display().to_string();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC") => rest.to_string(),
+        _ => text,
+    }
+}
+
+// the uid:gid the container runs as
+#[cfg(unix)]
+fn mount_owner(path:&Path) -> Result<String,SandboxError> {
+    use std::os::unix::fs::MetadataExt;
+    let owner = std::fs::metadata(path).map_err(SandboxError::StorageFailed)?;
+    Ok(format!("{}:{}",owner.uid(),owner.gid()))
+}
+
+// Windows has no uids. Docker Desktop presents a Windows folder to the Linux
+// VM with permissive ownership, so any unprivileged user can write the mount;
+// 1000 is the conventional first ordinary user. Still never root.
+#[cfg(not(unix))]
+fn mount_owner(_path:&Path) -> Result<String,SandboxError> {
+    Ok("1000:1000".to_string())
+}
+
 #[derive(Debug)]
 pub enum PetriProcess {
     None,
@@ -62,7 +88,7 @@ pub enum PetriProcess {
 // run a docker subcommand to completion and hand back its stdout.
 // docker writes the failure reason to stderr, so that becomes the error text.
 fn docker(args:&[&str]) -> Result<String,SandboxError> {
-    let output = Command::new("docker")
+    let output = platform::command("docker")
         .args(args)
         .output()
         .map_err(SandboxError::ProcessLaunchFailed)?;
@@ -82,7 +108,7 @@ impl PetriProcess {
     // is the docker daemon reachable? checked once at startup so a missing
     // daemon gives a clear message instead of a confusing spawn failure.
     pub fn docker_available() -> bool {
-        Command::new("docker")
+        platform::command("docker")
             .args(["info","--format","{{.ServerVersion}}"])
             .output()
             .map(|output| output.status.success())
@@ -98,17 +124,18 @@ impl PetriProcess {
     ) -> Result<Self,SandboxError> {
         let name = Self::container_name(sandbox_id);
 
-        // docker rejects relative bind mounts, and directory is relative
+        // docker rejects relative bind mounts, and directory may be relative
         let files = directory.join("files");
         let absolute = std::fs::canonicalize(&files).map_err(SandboxError::StorageFailed)?;
-        let mount = format!("{}:{}",absolute.display(),WORKDIR);
+        // --mount rather than -v: -v splits on ':', and a Windows path has one
+        // after the drive letter
+        let mount = format!("type=bind,source={},target={}",host_path(&absolute),WORKDIR);
 
         // --cap-drop ALL takes CAP_DAC_OVERRIDE away, so container root can no
         // longer ignore file permissions. run as whoever owns the mount instead
         // - the container then writes to files/ as an ordinary user, and is not
         // root inside the container either.
-        let owner = std::fs::metadata(&absolute).map_err(SandboxError::StorageFailed)?;
-        let user = format!("{}:{}",owner.uid(),owner.gid());
+        let user = mount_owner(&absolute)?;
 
         // a stale container from a previous run would make create fail on the
         // name conflict, so clear it first. failure here is fine - it usually
@@ -123,7 +150,7 @@ impl PetriProcess {
             "--security-opt".into(), "no-new-privileges".into(),
             "--memory".into(), "256m".into(),
             "--pids-limit".into(), "128".into(),
-            "-v".into(), mount,
+            "--mount".into(), mount,
             "-w".into(), WORKDIR.into(),
         ];
 
@@ -161,29 +188,6 @@ impl PetriProcess {
                 Ok(())
             }
             _ => Err(SandboxError::InvalidConfiguration("no container to start".into())),
-        }
-    }
-
-    // Ok(None) when there is nothing to report on
-    pub fn is_running(&mut self,sandbox_id:u64) -> bool {
-        match self {
-            PetriProcess::None => false,
-            PetriProcess::Host(child) => matches!(child.try_wait(),Ok(None)),
-            PetriProcess::Container { .. } => {
-                let name = Self::container_name(sandbox_id);
-                docker(&["inspect","-f","{{.State.Running}}",&name])
-                    .map(|out| out == "true")
-                    .unwrap_or(false)
-            }
-        }
-    }
-
-    pub fn status(&self,sandbox_id:u64) -> Option<String> {
-        match self {
-            PetriProcess::Container { .. } => {
-                docker(&["inspect","-f","{{.State.Status}}",&Self::container_name(sandbox_id)]).ok()
-            }
-            _ => None,
         }
     }
 

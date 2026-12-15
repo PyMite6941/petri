@@ -33,7 +33,9 @@ it does not satisfy the license.
 
 THIRD-PARTY CODE
 ----------------
-Petri depends on eframe/egui (MIT OR Apache-2.0), and transitively on the
-crates recorded in Cargo.lock. Those dependencies are the property of their
+Petri depends on eframe/egui (MIT OR Apache-2.0), flate2 (MIT OR
+Apache-2.0), sha2 (MIT OR Apache-2.0), rfd (MIT), serde and toml (MIT OR
+Apache-2.0), and on Windows at build time winresource (MIT), and transitively
+on the crates recorded in Cargo.lock. Those dependencies are the property of their
 respective authors and are governed by their own licenses, not by this one.
 Run `cargo tree` for the full list.
