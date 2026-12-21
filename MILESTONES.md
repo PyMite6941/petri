@@ -50,9 +50,9 @@ back in.
 - [ ] **M9 — It installs like an app.** A Windows `.exe` with its own icon and
       no console window, a per-user `.msi` with a Start-menu shortcut that pins
       to the taskbar, and a Linux launcher. Data lives in the per-user data
-      folder, not the working directory. *Status: exe and portable zip
-      verified on Windows 11; `.msi` written but not yet built (WiX EULA
-      pending); Linux build compile-checked and install script syntax-checked, but
+      folder, not the working directory. *Status: exe, portable zip and
+      `.msi` verified on Windows 11 (install, shortcut, taskbar ID, context
+      menu, clean uninstall); Linux build compile-checked and install script syntax-checked, but
       neither run on a Linux desktop yet.*
 - [ ] **M10 — Downloads are checked before they are opened.** The inspector
       catches zip bombs (ratio, overlap, lying sizes, nesting, budget), path
@@ -122,3 +122,10 @@ back in.
   theme, status pills, modals for destructive actions, toasts, drag and drop,
   and docker polling moved to a background thread so the window no longer
   stalls. Renames now persist. 46 tests (was 15). M9 partly open, M10 done.
+- 2026-12-21 — The installer is real. WiX EULA accepted, `build.ps1` produced
+  the `.msi` first time, and it was installed and uninstalled on Windows 11:
+  per-user with no admin prompt, files plus LICENSE/NOTICE in
+  `%LOCALAPPDATA%\Programs\Petri`, Start-menu shortcut stamped with the
+  `PyMite6941.Petri` taskbar ID, right-click *Inspect with Petri* registered,
+  and uninstall left nothing behind. M9's Windows half is done; Linux still
+  needs a run on a real desktop.

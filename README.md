@@ -181,7 +181,7 @@ ignored.
 | Safe extraction refuses traversal, enforces the budget, cleans up | **Tested** |
 | Windows `.exe` runs, has its icon and version info, no console window | **Verified** on Windows 11 |
 | Portable Windows zip builds | **Verified** |
-| Windows `.msi` installer | **Written, not yet built** — WiX v7 requires its maintainer-fee EULA to be accepted first |
+| Windows `.msi` installer | **Verified** on Windows 11 — installs per-user with no admin prompt, Start-menu shortcut carries the taskbar ID, right-click *Inspect with Petri* works, uninstall removes everything |
 | Linux build | **Compile-checked** for `x86_64-unknown-linux-gnu`, no warnings; not yet run on a Linux desktop |
 | Linux install script / `.desktop` entry | **Written**, shell syntax checked; not yet run on a Linux desktop |
 | `petri --open <file>` (the right-click entry's command) | **Verified** — opens straight to the result |
