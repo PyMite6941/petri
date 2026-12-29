@@ -4,6 +4,7 @@
 
 use super::commands::CommandPage;
 use super::launch::LaunchDialog;
+use super::links::LinkPage;
 use super::theme;
 use super::updates::Updates;
 use eframe::egui::{self,Color32,RichText,vec2};
@@ -34,6 +35,7 @@ pub(super) enum Page {
     Downloads,
     Launch,
     Commands,
+    Links,
     About,
 }
 
@@ -106,6 +108,7 @@ pub struct PetriApp {
     // the open launch window, if there is one
     pub(super) launching:Option<LaunchDialog>,
     pub(super) command:CommandPage,
+    pub(super) links:LinkPage,
     // the answers from the last setup check, and the one still running
     pub(super) setup:Option<Vec<crate::setup::Check>>,
     pub(super) setup_job:Option<Receiver<Vec<crate::setup::Check>>>,
@@ -169,6 +172,7 @@ impl PetriApp {
             confirm_delete: None,
             launching: None,
             command: CommandPage::default(),
+            links: LinkPage::default(),
             setup: None,
             setup_job: None,
             updates: Updates::default(),
@@ -383,7 +387,7 @@ impl PetriApp {
 
     // files dropped anywhere on the window go to the inspector
     fn take_dropped_files(&mut self,ctx:&egui::Context) {
-        let dropped:Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
+        let mut dropped:Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if !dropped.is_empty() {
             // one file dropped on the Launch page is to be launched. a pile of
             // files is not something to open all at once, so it gets checked.
@@ -391,6 +395,10 @@ impl PetriApp {
                 for path in dropped {
                     self.inspector.inspect_to_launch(path);
                 }
+                return;
+            }
+            if self.page == Page::Links && dropped.len() == 1 && crate::links::qr::is_picture(&dropped[0]) {
+                self.links.scan(ctx,dropped.remove(0));
                 return;
             }
             self.page = Page::Downloads;
@@ -429,6 +437,7 @@ impl PetriApp {
                 self.nav_item(ui,Page::Downloads,"🛡  Downloads",alert_badge);
                 self.nav_item(ui,Page::Launch,"▶  Launch",None);
                 self.nav_item(ui,Page::Commands,"⌨  Commands",None);
+                self.nav_item(ui,Page::Links,"🔗  Links & QR codes",None);
                 self.nav_item(ui,Page::About,"ℹ  Setup & about",None);
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui| {
@@ -522,16 +531,19 @@ impl PetriApp {
         theme::page_header(ui,"About Petri","What it does, where it keeps things, and what it does not promise.");
         self.setup_card(ui);
         ui.add_space(10.0);
+        self.tor_card(ui);
+        ui.add_space(10.0);
         self.updates_card(ui);
         ui.add_space(10.0);
 
         theme::card_frame().show(ui,|ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Four jobs").strong());
+            ui.label(RichText::new("Five jobs").strong());
             ui.label("🔬  Sandboxes run a program inside a locked-down Docker container - no network unless granted, read-only system, no root - and freeze it automatically if it does something it should not be able to do.");
             ui.label("🛡  The download inspector checks files before you open them: zip bombs, path-traversal tricks, programs disguised as documents, archives nobody can look inside, and risky PDF or Office content.");
             ui.label("▶  The launcher opens files with macros and scripts switched off, by opening a copy that no longer has them. Programs go to a sandbox instead.");
             ui.label("⌨  The command checker explains what a command would do before you paste it into a terminal.");
+            ui.label("🔗  The link checker says where a link or QR code really goes, and can open it in Tor Browser or a throwaway Windows.");
             ui.add_space(4.0);
             ui.label(theme::muted("Known malware is recognised by the antivirus engine on your computer, which Petri runs for you. Petri's own checks look for tricks. Neither can catch everything, so a clean report is not a promise that a file is safe."));
         });
@@ -604,6 +616,7 @@ impl eframe::App for PetriApp {
                         Page::Downloads => self.downloads_page(ui),
                         Page::Launch => self.launch_page(ui),
                         Page::Commands => self.commands_page(ui),
+                        Page::Links => self.links_page(ui),
                         Page::About => self.about_page(ui),
                     }
                 });

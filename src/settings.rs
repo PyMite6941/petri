@@ -16,6 +16,8 @@ pub struct Settings {
     pub alert_on_findings:bool,
     // what opened files may do. everything else is switched off.
     pub allowed_features:Vec<Feature>,
+    // where Tor Browser is, when it is not in one of the usual places
+    pub tor_browser:Option<PathBuf>,
     // ask GitHub for a newer Petri at start
     pub check_for_updates:bool,
 }
@@ -28,6 +30,7 @@ impl Default for Settings {
             alert_on_findings: true,
             // nearly every PDF uses this one to pick a page or zoom level
             allowed_features: vec![Feature::PdfAutoActions],
+            tor_browser: None,
             check_for_updates: true,
         }
     }

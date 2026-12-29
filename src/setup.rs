@@ -41,6 +41,10 @@ const WINDOWS_SANDBOX:&[&str] = &[
     "2. Tick Windows Sandbox, choose OK, and restart.",
 ];
 const LIBREOFFICE:&[&str] = &["Install it, free, from https://www.libreoffice.org/download/ (or: sudo apt install libreoffice)"];
+const TOR:&[&str] = &[
+    "1. Get Tor Browser, free, from https://www.torproject.org/download/",
+    "2. Install it on your Desktop, or show Petri where it is under Setup & about.",
+];
 const OPENER:&[&str] = &["sudo apt install xdg-utils"];
 const DATA:&[&str] = &["Set PETRI_HOME to a folder you can write to."];
 
@@ -87,6 +91,17 @@ pub fn checks() -> Vec<Check> {
             None => "not found. Needed to take macros out of .doc, .xls and .ppt files, and to open documents if you do not have Microsoft Office".into(),
         },
         fix: LIBREOFFICE,
+    });
+
+    let tor = crate::links::open::tor_browser(crate::settings::Settings::load().tor_browser.as_deref());
+    checks.push(Check {
+        name: "Tor Browser",
+        ok: tor.is_some(),
+        detail: match &tor {
+            Some(path) => path.display().to_string(),
+            None => "not found. Needed to open links without the site learning who you are".into(),
+        },
+        fix: TOR,
     });
 
     if cfg!(windows) {
