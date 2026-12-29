@@ -5,6 +5,7 @@
 use super::commands::CommandPage;
 use super::launch::LaunchDialog;
 use super::theme;
+use super::updates::Updates;
 use eframe::egui::{self,Color32,RichText,vec2};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -108,6 +109,7 @@ pub struct PetriApp {
     // the answers from the last setup check, and the one still running
     pub(super) setup:Option<Vec<crate::setup::Check>>,
     pub(super) setup_job:Option<Receiver<Vec<crate::setup::Check>>>,
+    pub(super) updates:Updates,
     pub(super) settings:Settings,
     // reports the user has not looked at yet, for the sidebar badge
     pub(super) unseen_alerts:usize,
@@ -169,12 +171,16 @@ impl PetriApp {
             command: CommandPage::default(),
             setup: None,
             setup_job: None,
+            updates: Updates::default(),
             settings,
             unseen_alerts: 0,
             toasts: Vec::new(),
             logo: Some(logo),
         };
         app.restore_sandboxes();
+        if app.settings.check_for_updates {
+            app.updates.check(ctx);
+        }
         if !open.is_empty() {
             app.page = Page::Downloads;
             for path in open {
@@ -516,6 +522,8 @@ impl PetriApp {
         theme::page_header(ui,"About Petri","What it does, where it keeps things, and what it does not promise.");
         self.setup_card(ui);
         ui.add_space(10.0);
+        self.updates_card(ui);
+        ui.add_space(10.0);
 
         theme::card_frame().show(ui,|ui| {
             ui.set_width(ui.available_width());
@@ -601,6 +609,7 @@ impl eframe::App for PetriApp {
                 });
             });
 
+        self.update_panel(ctx);
         self.create_modal(ctx);
         self.launch_modal(ctx);
         self.destroy_modal(ctx);

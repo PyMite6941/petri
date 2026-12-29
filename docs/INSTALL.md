@@ -30,6 +30,8 @@ cargo run --release
 Build output goes to `dist/`, not `target/` (see `.cargo/config.toml`), so the
 binary is `dist/release/petri` (`petri.exe` on Windows).
 
+A copy built this way can [update itself with `git pull`](SETUP.md#updating).
+
 ---
 
 ## Windows

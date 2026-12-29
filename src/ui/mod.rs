@@ -5,3 +5,4 @@ mod launch;
 mod sandboxes;
 pub mod theme;
 pub mod ui_display;
+mod updates;
