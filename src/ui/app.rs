@@ -2,6 +2,8 @@
 // sandboxes.rs, the download inspector in downloads.rs; this file owns the
 // state they share and the per-frame plumbing.
 
+use super::commands::CommandPage;
+use super::launch::LaunchDialog;
 use super::theme;
 use eframe::egui::{self,Color32,RichText,vec2};
 use std::collections::HashMap;
@@ -29,6 +31,8 @@ const MAX_REPORTS:usize = 50;
 pub(super) enum Page {
     Sandboxes,
     Downloads,
+    Launch,
+    Commands,
     About,
 }
 
@@ -49,6 +53,8 @@ pub(super) struct CreateForm {
     pub permissions:Vec<PetriPermissions>,
     // a download to copy into files/ once the sandbox is built
     pub seed_file:Option<PathBuf>,
+    // that file is a program the sandbox starts directly
+    pub seed_executable:bool,
 }
 
 impl CreateForm {
@@ -96,6 +102,12 @@ pub struct PetriApp {
     pub(super) next_report_id:u64,
     pub(super) extractions:Vec<(u64,Receiver<Result<crate::inspect::extract::Outcome,String>>)>,
     pub(super) confirm_delete:Option<u64>,
+    // the open launch window, if there is one
+    pub(super) launching:Option<LaunchDialog>,
+    pub(super) command:CommandPage,
+    // the answers from the last setup check, and the one still running
+    pub(super) setup:Option<Vec<crate::setup::Check>>,
+    pub(super) setup_job:Option<Receiver<Vec<crate::setup::Check>>>,
     pub(super) settings:Settings,
     // reports the user has not looked at yet, for the sidebar badge
     pub(super) unseen_alerts:usize,
@@ -106,7 +118,8 @@ pub struct PetriApp {
 
 impl PetriApp {
     // `open`: files to inspect straight away (petri --open, or right-click)
-    pub fn new(ctx:&egui::Context,open:Vec<PathBuf>) -> Self {
+    // `launch`: one file to inspect and then offer to open
+    pub fn new(ctx:&egui::Context,open:Vec<PathBuf>,launch:Option<PathBuf>) -> Self {
         theme::apply(ctx);
 
         let limits = Limits::default();
@@ -152,6 +165,10 @@ impl PetriApp {
             next_report_id: 1,
             extractions: Vec::new(),
             confirm_delete: None,
+            launching: None,
+            command: CommandPage::default(),
+            setup: None,
+            setup_job: None,
             settings,
             unseen_alerts: 0,
             toasts: Vec::new(),
@@ -163,6 +180,10 @@ impl PetriApp {
             for path in open {
                 app.inspector.inspect(path);
             }
+        }
+        if let Some(path) = launch {
+            app.page = Page::Launch;
+            app.inspector.inspect_to_launch(path);
         }
         app
     }
@@ -267,6 +288,9 @@ impl PetriApp {
         let alive = matches!(probe.status.as_deref(),Some("running") | Some("paused") | Some("restarting"));
         if !alive {
             let result = self.sandboxes[index].mark_ran();
+            for line in PetriProcess::last_output(id) {
+                self.log(id,format!("output: {}",line));
+            }
             self.report(id,"program finished",result);
             return;
         }
@@ -313,6 +337,9 @@ impl PetriApp {
                     }
                     let id = self.next_report_id;
                     self.next_report_id += 1;
+                    if report.source == crate::inspect::Source::Launch {
+                        self.launching = Some(LaunchDialog::new(report.clone(),&self.settings));
+                    }
                     // newest first; the most worrying one starts expanded
                     let expanded = verdict != Verdict::Clean;
                     self.reports.insert(0,ReportEntry { id, report, received: Instant::now(), extract: None, expanded });
@@ -352,6 +379,14 @@ impl PetriApp {
     fn take_dropped_files(&mut self,ctx:&egui::Context) {
         let dropped:Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         if !dropped.is_empty() {
+            // one file dropped on the Launch page is to be launched. a pile of
+            // files is not something to open all at once, so it gets checked.
+            if self.page == Page::Launch && dropped.len() == 1 {
+                for path in dropped {
+                    self.inspector.inspect_to_launch(path);
+                }
+                return;
+            }
             self.page = Page::Downloads;
             for path in dropped {
                 self.inspector.inspect(path);
@@ -386,7 +421,9 @@ impl PetriApp {
                 self.nav_item(ui,Page::Sandboxes,"🔬  Sandboxes",Some((sandbox_badge,theme::MUTED)));
                 let alert_badge = (alerts > 0).then(|| (alerts.to_string(),theme::DANGER));
                 self.nav_item(ui,Page::Downloads,"🛡  Downloads",alert_badge);
-                self.nav_item(ui,Page::About,"ℹ  About",None);
+                self.nav_item(ui,Page::Launch,"▶  Launch",None);
+                self.nav_item(ui,Page::Commands,"⌨  Commands",None);
+                self.nav_item(ui,Page::About,"ℹ  Setup & about",None);
 
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min),|ui| {
                     ui.add_space(2.0);
@@ -477,14 +514,18 @@ impl PetriApp {
 
     fn about_page(&mut self,ui:&mut egui::Ui) {
         theme::page_header(ui,"About Petri","What it does, where it keeps things, and what it does not promise.");
+        self.setup_card(ui);
+        ui.add_space(10.0);
 
         theme::card_frame().show(ui,|ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("Two jobs").strong());
+            ui.label(RichText::new("Four jobs").strong());
             ui.label("🔬  Sandboxes run a program inside a locked-down Docker container - no network unless granted, read-only system, no root - and freeze it automatically if it does something it should not be able to do.");
             ui.label("🛡  The download inspector checks files before you open them: zip bombs, path-traversal tricks, programs disguised as documents, archives nobody can look inside, and risky PDF or Office content.");
+            ui.label("▶  The launcher opens files with macros and scripts switched off, by opening a copy that no longer has them. Programs go to a sandbox instead.");
+            ui.label("⌨  The command checker explains what a command would do before you paste it into a terminal.");
             ui.add_space(4.0);
-            ui.label(theme::muted("Neither is antivirus. The inspector knows tricks, not malware: a clean report means none of the tricks, not that a file is safe to run."));
+            ui.label(theme::muted("Known malware is recognised by the antivirus engine on your computer, which Petri runs for you. Petri's own checks look for tricks. Neither can catch everything, so a clean report is not a promise that a file is safe."));
         });
         ui.add_space(10.0);
 
@@ -533,6 +574,7 @@ impl eframe::App for PetriApp {
     fn update(&mut self,ctx:&egui::Context,_frame:&mut eframe::Frame) {
         self.drain_probes();
         self.drain_inspections(ctx);
+        self.drain_launch();
         self.take_dropped_files(ctx);
         // the probe thread wakes the UI when it has news, but a slow tick
         // keeps relative times and spinners honest
@@ -552,12 +594,15 @@ impl eframe::App for PetriApp {
                     match self.page {
                         Page::Sandboxes => self.sandboxes_page(ui),
                         Page::Downloads => self.downloads_page(ui),
+                        Page::Launch => self.launch_page(ui),
+                        Page::Commands => self.commands_page(ui),
                         Page::About => self.about_page(ui),
                     }
                 });
             });
 
         self.create_modal(ctx);
+        self.launch_modal(ctx);
         self.destroy_modal(ctx);
         self.delete_modal(ctx);
         self.drop_overlay(ctx);

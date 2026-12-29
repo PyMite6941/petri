@@ -157,7 +157,7 @@ impl PetriApp {
         self.save_settings();
     }
 
-    fn save_settings(&mut self) {
+    pub(super) fn save_settings(&mut self) {
         if let Err(error) = self.settings.save() {
             self.toast(format!("Could not save settings: {}",error),theme::DANGER);
         }
@@ -230,6 +230,10 @@ impl PetriApp {
                         ui.label(theme::muted("Location"));
                         let path = report.path.display().to_string();
                         ui.add(egui::Label::new(RichText::new(&path).monospace().size(12.5)).truncate()).on_hover_text(path);
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(theme::muted("Antivirus"));
+                        ui.label(report.scanned_by.unwrap_or("no engine checked it - see Setup & about"));
                     });
                     egui::Grid::new("facts").num_columns(2).spacing([18.0,6.0]).show(ui,|ui| {
 
@@ -315,6 +319,10 @@ impl PetriApp {
                     if button.clicked() {
                         self.start_extract(index);
                     }
+                }
+
+                if ui.add_enabled(exists,egui::Button::new("▶  Launch…")).on_hover_text("Open it, with macros and scripts switched off").clicked() {
+                    self.launching = Some(super::launch::LaunchDialog::new(report.clone(),&self.settings));
                 }
 
                 let ready_sandboxes:Vec<(u64,String)> = self

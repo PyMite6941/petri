@@ -129,3 +129,12 @@ back in.
   `PyMite6941.Petri` taskbar ID, right-click *Inspect with Petri* registered,
   and uninstall left nothing behind. M9's Windows half is done; Linux still
   needs a run on a real desktop.
+- 2026-12-29 — Petri opens files, and not just checks them. New launcher
+  (`src/launch/`): opens a copy without macros, remote content, DDE or PDF
+  scripts, and inspects the copy before opening it. Scripts only run in a
+  sandbox: Docker, or Windows Sandbox for `.bat`, `.vbs` and `.exe`. Files are
+  scanned with Defender or ClamAV, and scripts and commands are read by Petri's
+  own rules, with base64 decoded. LibreOffice converts old formats. *Open with*
+  on Windows, `petri doctor`, and `docs/SETUP.md`. Fixed: a `sandboxes/` folder
+  beside a download could replace the user's settings. Not yet run on a Windows
+  desktop: Windows Sandbox, and the new `.msi` entries.

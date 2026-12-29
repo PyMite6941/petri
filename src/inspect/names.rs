@@ -12,7 +12,15 @@ const EXECUTABLE_EXTENSIONS:&[&str] = &[
     "exe","scr","com","pif","bat","cmd","ps1","psm1","vbs","vbe","js","jse","wsf","wsh","hta",
     "msi","msp","msix","appx","appxbundle","dll","cpl","ocx","sys","jar","lnk","url","scf","reg",
     "inf","application","gadget","chm","sh","bash","zsh","command","run","appimage","deb","rpm",
-    "pkg","dmg","app","py","pyw","pl","rb","xll","iqy","slk","library-ms","settingcontent-ms",
+    "pkg","dmg","desktop","msc","vb","ws","wsc","sct","ps1xml","jnlp","diagcab","appref-ms","search-ms",
+    "xla","xlam","ppa","ppam","mdb","accdb","accde","app","py","pyw","pl","rb","xll","iqy","slk","library-ms","settingcontent-ms",
+];
+
+// programs written as text, which something else reads and carries out. they
+// only ever run in a sandbox.
+const SCRIPT_EXTENSIONS:&[&str] = &[
+    "bat","cmd","ps1","psm1","vb","vbs","vbe","js","jse","ws","wsc","sct","wsf","wsh","hta","sh","bash","zsh",
+    "command","py","pyw","pl","rb","reg","inf","desktop",
 ];
 
 // a program dressed up as one of these is the classic disguise
@@ -33,6 +41,8 @@ fn is_bidi_control(c:char) -> bool {
 
 pub fn extension(name:&str) -> Option<String> {
     let base = name.rsplit(['/','\\']).next().unwrap_or(name);
+    // Windows ignores dots and spaces at the end: "a.bat. " is a.bat
+    let base = base.trim_end_matches(['.',' ']);
     let (stem,extension) = base.rsplit_once('.')?;
     if stem.is_empty() || extension.is_empty() {
         return None;
@@ -42,6 +52,10 @@ pub fn extension(name:&str) -> Option<String> {
 
 pub fn is_executable_name(name:&str) -> bool {
     extension(name).is_some_and(|e| EXECUTABLE_EXTENSIONS.contains(&e.as_str()))
+}
+
+pub fn is_script_name(name:&str) -> bool {
+    extension(name).is_some_and(|e| SCRIPT_EXTENSIONS.contains(&e.as_str()))
 }
 
 // "report.pdf.exe" -> Some(("pdf", "exe"))

@@ -26,12 +26,15 @@
 pub mod extract;
 pub mod magic;
 pub mod names;
+pub mod office;
+pub mod pdf;
 pub mod service;
 pub mod tar;
 pub mod zip;
 
 use crate::processes::monitor::Severity;
 use magic::FileKind;
+use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
 use std::fs::File;
 use std::io::{self,BufReader,Read};
@@ -80,6 +83,69 @@ pub const RATIO_CRITICAL_MIN_BYTES:u64 = 100 * MIB;
 
 // ----------------------------------------------------------------- findings
 
+// Things a file can do on its own once it is opened, that Petri knows how to
+// switch off. A finding about one of these carries it, which is how the
+// launcher knows there is something to block.
+#[derive(Debug,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Serialize,Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Feature {
+    Macros,
+    RemoteContent,
+    Dde,
+    PdfScripts,
+    PdfLaunch,
+    PdfAutoActions,
+}
+
+impl Feature {
+    pub const ALL:[Feature;6] = [
+        Feature::Macros,
+        Feature::RemoteContent,
+        Feature::Dde,
+        Feature::PdfScripts,
+        Feature::PdfLaunch,
+        Feature::PdfAutoActions,
+    ];
+
+    // the name used on the command line and in settings.toml
+    pub fn key(&self) -> &'static str {
+        match self {
+            Feature::Macros => "macros",
+            Feature::RemoteContent => "remote-content",
+            Feature::Dde => "dde",
+            Feature::PdfScripts => "pdf-scripts",
+            Feature::PdfLaunch => "pdf-launch",
+            Feature::PdfAutoActions => "pdf-auto-actions",
+        }
+    }
+
+    pub fn from_key(key:&str) -> Option<Feature> {
+        Self::ALL.into_iter().find(|feature| feature.key() == key)
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Feature::Macros => "Office macros",
+            Feature::RemoteContent => "Office content loaded from the internet",
+            Feature::Dde => "Office commands to other programs (DDE)",
+            Feature::PdfScripts => "PDF scripts",
+            Feature::PdfLaunch => "PDF starting other programs",
+            Feature::PdfAutoActions => "PDF actions on open",
+        }
+    }
+
+    pub fn explanation(&self) -> &'static str {
+        match self {
+            Feature::Macros => "Small programs stored inside Word, Excel, PowerPoint and LibreOffice files.",
+            Feature::RemoteContent => "Templates, objects and pictures a document fetches from someone else's server when it opens.",
+            Feature::Dde => "An old feature that lets a plain .docx or .xlsx, with no macros in it, start another program.",
+            Feature::PdfScripts => "JavaScript inside a PDF, including the kind used by some fillable forms.",
+            Feature::PdfLaunch => "Lets a PDF ask your reader to run a program on your computer.",
+            Feature::PdfAutoActions => "Usually harmless: most PDFs use this to jump to a page or set the zoom.",
+        }
+    }
+}
+
 #[derive(Debug,Clone)]
 pub struct Finding {
     pub severity:Severity,
@@ -88,15 +154,22 @@ pub struct Finding {
     pub detail:String,
     // the archive entry it was found in, when there is one
     pub location:Option<String>,
+    // the switch that turns this off, when there is one
+    pub feature:Option<Feature>,
 }
 
 impl Finding {
     pub fn new(severity:Severity,title:impl Into<String>,detail:impl Into<String>) -> Self {
-        Self { severity, title: title.into(), detail: detail.into(), location: None }
+        Self { severity, title: title.into(), detail: detail.into(), location: None, feature: None }
     }
 
     pub fn at(mut self,location:impl Into<String>) -> Self {
         self.location = Some(location.into());
+        self
+    }
+
+    pub fn about(mut self,feature:Feature) -> Self {
+        self.feature = Some(feature);
         self
     }
 }
@@ -120,7 +193,7 @@ impl Verdict {
     pub fn explanation(&self) -> &'static str {
         match self {
             Verdict::Clean => {
-                "Petri checked for zip bombs, disguised programs, path tricks and hidden content, and found none. This is not a virus scan: only open it if you trust where it came from."
+                "Petri checked for zip bombs, disguised programs, path tricks and hidden content, and found none. That is not a promise that it is safe: only open it if you trust where it came from."
             }
             Verdict::Caution => {
                 "Something here deserves a second look. Read the findings before opening it, and if you need to run it, do that inside a sandbox."
@@ -157,12 +230,16 @@ pub struct Report {
     pub archive:Option<ArchiveSummary>,
     // how the inspection was started - a person, or the downloads watcher
     pub source:Source,
+    // the antivirus engine that checked it, if one did
+    pub scanned_by:Option<&'static str>,
 }
 
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Source {
     Manual,
     Watcher,
+    // someone asked to open it, and is waiting for the launch window
+    Launch,
 }
 
 impl Report {
@@ -172,6 +249,14 @@ impl Report {
             Some(Severity::Warning) => Verdict::Caution,
             _ => Verdict::Clean,
         }
+    }
+
+    // everything found in this file that has an off switch
+    pub fn features(&self) -> Vec<Feature> {
+        let mut features:Vec<Feature> = self.findings.iter().filter_map(|f| f.feature).collect();
+        features.sort();
+        features.dedup();
+        features
     }
 
     pub fn can_extract(&self) -> bool {
@@ -187,6 +272,7 @@ impl Report {
         out.push_str(&format!("  type     {}\n",self.kind.label()));
         out.push_str(&format!("  size     {}\n",human_bytes(self.size)));
         out.push_str(&format!("  sha256   {}\n",self.sha256));
+        out.push_str(&format!("  scanned  {}\n",self.scanned_by.unwrap_or("not by an antivirus engine - run petri doctor to see why")));
         if let Some(archive) = &self.archive {
             let floor = if archive.budget_exhausted { "more than " } else { "" };
             out.push_str(&format!(
@@ -338,16 +424,36 @@ pub fn inspect_path(path:&Path,limits:&Limits,source:Source) -> io::Result<Repor
             archive = Some(summary);
         }
         FileKind::Pdf => {
-            findings.extend(magic::check_pdf(path)?);
+            findings.extend(pdf::check(path)?);
         }
-        FileKind::Ole => {
+        FileKind::Ole if !names::is_executable_name(&file_name) => {
             findings.push(Finding::new(
                 Severity::Warning,
                 "Legacy Office document",
-                "Old-style .doc/.xls/.ppt files can carry macros, and Petri cannot look inside this format. Open it with macros disabled, or convert it first.",
-            ));
+                "Old-style .doc/.xls/.ppt files can carry macros, and Petri cannot look inside this format. Petri can use LibreOffice to make a modern copy without them.",
+            ).about(Feature::Macros));
         }
         _ => {}
+    }
+    if crate::antivirus::is_test_file(&head) {
+        findings.push(Finding::new(
+            Severity::Critical,
+            "Antivirus test file (EICAR)",
+            "A harmless file that every antivirus treats as a virus, so that people can check theirs is working. Petri's is.",
+        ));
+    }
+    if kind == FileKind::Script || kind == FileKind::Shortcut || names::is_script_name(&file_name) {
+        findings.extend(crate::antivirus::commands::check(&script_text(path)?));
+    }
+    if matches!(kind,FileKind::Rtf | FileKind::Text | FileKind::Unknown) {
+        findings.extend(office::check_text(path,kind,&file_name)?);
+    }
+    if matches!(kind,FileKind::Text | FileKind::Unknown) && has_flat_macros(path)? {
+        findings.push(Finding::new(
+            Severity::Warning,
+            "Office document with macros",
+            "It contains macros, which are programs that run inside LibreOffice. Petri can open a copy with them taken out.",
+        ).about(Feature::Macros));
     }
     if let Some(unopenable) = kind.unsupported_archive_note() {
         findings.push(Finding::new(
@@ -368,7 +474,29 @@ pub fn inspect_path(path:&Path,limits:&Limits,source:Source) -> io::Result<Repor
         findings,
         archive,
         source,
+        scanned_by: None,
     })
+}
+
+// A script as text. PowerShell files are often UTF-16, and a Windows shortcut
+// keeps its command as UTF-16 in the middle of other data; dropping the zero
+// bytes makes both readable enough to search.
+fn script_text(path:&Path) -> io::Result<String> {
+    let mut bytes = Vec::new();
+    File::open(path)?.take(crate::antivirus::commands::MAX_BYTES).read_to_end(&mut bytes)?;
+    bytes.retain(|b| *b != 0);
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+// .fodt and friends are a LibreOffice document as one plain XML file
+fn has_flat_macros(path:&Path) -> io::Result<bool> {
+    let mut bytes = Vec::new();
+    File::open(path)?.take(64 * MIB).read_to_end(&mut bytes)?;
+    let has = |word:&[u8]| bytes.windows(word.len()).any(|window| window == word);
+    // cheapest first: most files stop here
+    let head = &bytes[..bytes.len().min(4096)];
+    let flat = head.windows(15).any(|window| window == b"office:document");
+    Ok(flat && (has(b"<ooo:source-code") || has(b"<script:module") || has(b":source-code>")))
 }
 
 fn hash_file(path:&Path) -> io::Result<String> {
@@ -383,6 +511,19 @@ fn hash_file(path:&Path) -> io::Result<String> {
         hasher.update(&buffer[..read]);
     }
     Ok(hasher.finalize().iter().map(|b| format!("{:02x}",b)).collect())
+}
+
+// every file in a folder and the folders inside it. links are not followed, so
+// it cannot go round in circles or leave the folder.
+pub fn files_under(folder:&Path,files:&mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(folder) else { return };
+    for entry in entries.flatten() {
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files_under(&entry.path(),files),
+            Ok(kind) if kind.is_file() => files.push(entry.path()),
+            _ => {}
+        }
+    }
 }
 
 // shared by zip and tar: what to say about one entry's compression ratio

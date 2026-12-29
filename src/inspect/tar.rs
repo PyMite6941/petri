@@ -258,6 +258,13 @@ pub fn inspect_tar(
         let mut head = Vec::new();
         (&mut *data).take(4096).read_to_end(&mut head)?;
         let kind = magic::sniff(&head);
+        if kind == FileKind::Script || names::is_script_name(&entry.name) {
+            // read on past the first 4 KB, so padding cannot hide the rest
+            (&mut *data).take(super::MIB - 4096).read_to_end(&mut head)?;
+            let script:Vec<u8> = head.iter().copied().filter(|b| *b != 0).collect();
+            let text = String::from_utf8_lossy(&script);
+            findings.extend(crate::antivirus::commands::check(&text).into_iter().map(|f| f.at(format!("{}{}",prefix,entry.name))));
+        }
         if kind.is_executable() && !names::is_executable_name(&entry.name) {
             findings.push(Finding::new(
                 Severity::Critical,

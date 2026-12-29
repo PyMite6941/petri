@@ -26,3 +26,28 @@ jobs:
           sudo apt-get install -y libxkbcommon-dev libgtk-3-dev libwayland-dev
       - run: cargo build --locked
       - run: cargo test --locked
+      - name: Setup check (information only)
+        shell: bash
+        run: dist/debug/petri doctor || true
+      # the "Open with" entries can only be tried on a real Windows
+      - name: Open with, on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $petri = "dist\debug\petri.exe"
+          $keys = 'HKCU:\Software\Classes\Applications\petri.exe\shell\open\command', 'HKCU:\Software\Classes\PyMite6941.Petri.File\shell\open\command'
+          & $petri --register
+          if ($LASTEXITCODE -ne 0) { throw "register failed" }
+          foreach ($key in $keys) {
+            $command = (Get-ItemProperty $key).'(default)'
+            Write-Host $command
+            if ($command -notmatch '^".+petri\.exe" --launch "%1"$') { throw "wrong command in $key" }
+          }
+          $list = Get-Item 'HKCU:\Software\Classes\.docx\OpenWithProgids'
+          if ($list.Property -notcontains 'PyMite6941.Petri.File') { throw "not offered for .docx" }
+          & $petri --unregister
+          foreach ($key in $keys) { if (Test-Path $key) { throw "$key was left behind" } }
+          if ((Get-Item 'HKCU:\Software\Classes\.docx\OpenWithProgids').Property -contains 'PyMite6941.Petri.File') { throw "still offered for .docx" }
+          Set-Content note.txt "hello"
+          & $petri inspect note.txt
+          if ($LASTEXITCODE -ne 0) { throw "a plain text file should be clean" }
