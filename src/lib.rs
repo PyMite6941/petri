@@ -1,9 +1,15 @@
+pub mod antivirus;
+pub mod associate;
 pub mod icon;
 pub mod icon_art;
 pub mod inspect;
+pub mod launch;
+pub mod libreoffice;
 pub mod paths;
 pub mod platform;
 pub mod processes;
 pub mod sandbox;
 pub mod settings;
+pub mod setup;
 pub mod ui;
+pub mod update;

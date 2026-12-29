@@ -12,7 +12,8 @@
 //
 // Two overrides, in order:
 //   1. PETRI_HOME, if set, wins outright.
-//   2. a sandboxes/ directory in the current directory - a checkout that
+//   2. a sandboxes/ directory in the current directory, but only for a build
+//      run from its own source folder - a checkout that
 //      already has sandboxes from before this change keeps using them, so
 //      nothing goes missing on upgrade.
 
@@ -51,11 +52,20 @@ fn platform_data_dir() -> PathBuf {
     PathBuf::from(".")
 }
 
+// Is this a build being run from its own source folder? Only then is the
+// current directory trusted. Explorer starts Petri in the folder of the file
+// being opened, so a download that came with its own sandboxes/ and
+// settings.toml could otherwise switch every protection off.
+fn in_checkout() -> bool {
+    let (Ok(exe),Ok(here)) = (std::env::current_exe(),std::env::current_dir()) else { return false };
+    exe.starts_with(here.join("dist"))
+}
+
 fn resolve() -> PathBuf {
     if let Some(home) = env_path("PETRI_HOME") {
         return home;
     }
-    if PathBuf::from("sandboxes").is_dir() {
+    if in_checkout() && PathBuf::from("sandboxes").is_dir() {
         return PathBuf::from(".");
     }
     platform_data_dir()

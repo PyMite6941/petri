@@ -51,7 +51,9 @@ Petri $version - portable
 
 Run petri.exe. To pin it: start it, right-click its taskbar icon, "Pin to taskbar".
 Data is kept in %LOCALAPPDATA%\Petri (set PETRI_HOME to change that).
-Sandboxes need Docker Desktop; the download inspector works without it.
+To add Petri to "Open with": petri.exe --register   (--unregister undoes it)
+To see what else to install:  petri.exe doctor
+Keep petri.exe in a folder of its own, not loose in Downloads.
 
 Official source: https://github.com/PyMite6941/petri
 "@ | Out-File -Encoding utf8 (Join-Path $stage 'README.txt')

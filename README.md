@@ -1,6 +1,6 @@
 # Petri
 
-**A sandbox manager and download inspector.** Petri does two things:
+**A safe launcher, download inspector and sandbox manager.** Petri does four things:
 
 - **Checks downloads before you open them.** Drop a file on the window, or let
   Petri watch your Downloads folder, and it tells you in plain language whether
@@ -13,12 +13,23 @@
   it should not be *able* to do, Petri freezes it instantly and lets you decide
   whether to release it or destroy it.
 
+- **Opens files with the dangerous parts switched off.** Launch a document
+  through Petri and it opens a copy without its macros, scripts or hidden
+  internet links. Scripts, Windows or Linux, only run in a sandbox.
+- **Explains commands before you run them.** Paste one in and Petri says whether
+  it would delete your files, switch off your antivirus, or run something hidden.
+
 Written in Rust with an [egui](https://github.com/emilk/egui) desktop UI.
 Installs as a normal app on **Windows** and **Linux** — Start menu / app menu
 entry, pinnable to the taskbar or dock.
 
-> Petri is **not antivirus**. The inspector knows tricks, not malware: a clean
-> report means "none of the tricks it checks for", not "safe to run".
+> Known malware is recognised by the antivirus engine on your computer
+> (Microsoft Defender or ClamAV), which Petri runs for you. Petri adds its own
+> checks for tricks. **It does not replace your antivirus**, and a clean report
+> never means "certainly safe".
+
+**New here? Follow [docs/SETUP.md](docs/SETUP.md)**, or run `petri doctor` to see
+what is missing.
 
 ---
 
@@ -29,8 +40,8 @@ entry, pinnable to the taskbar or dock.
 
 | File | What it is |
 |---|---|
-| `Petri-<version>-windows-x64.msi` | Installer. Per-user, no admin prompt. Adds a Start-menu entry and a right-click **Inspect with Petri** on every file. |
-| `Petri-<version>-windows-x64.zip` | Portable. Unzip anywhere, run `petri.exe`. |
+| `Petri-<version>-windows-x64.msi` | Installer. Per-user, no admin prompt. Adds a Start-menu entry, puts Petri in the **Open with** list, and adds right-click **Launch with Petri** and **Inspect with Petri** on every file. |
+| `Petri-<version>-windows-x64.zip` | Portable. Unzip into its own folder, run `petri.exe`. `petri.exe --register` adds it to **Open with**. |
 
 To pin it: open Petri, right-click its taskbar icon → **Pin to taskbar** (or
 right-click it in the Start menu). The installer stamps the shortcut with the
@@ -51,6 +62,18 @@ your dock like any other app. `uninstall.sh` reverses it.
 
 **Sandboxes need Docker** (Docker Desktop on Windows/macOS, the docker service
 on Linux). The download inspector works without it.
+
+---
+
+## The launcher
+
+Open the **Launch** page, drop a file on it, or use *Open with → Petri*. Petri
+checks the file, shows what it found, and lets you choose what to allow. It then
+opens a copy without the blocked parts, after checking that they really are gone.
+Your original is never changed.
+
+What it removes, where scripts run, and what it cannot catch:
+[docs/LAUNCHER.md](docs/LAUNCHER.md).
 
 ---
 
@@ -96,7 +119,10 @@ Full detail, including the exact thresholds: [docs/DOWNLOAD-INSPECTOR.md](docs/D
 The same inspector is available from a terminal:
 
 ```text
-petri inspect <file>...        check files; exit code 0 clean, 1 caution, 2 dangerous, 3 unreadable
+petri launch <file>            open a file with macros and scripts taken out
+petri check '<command>'        say what a command would do, without running it
+petri doctor                   check that everything Petri uses is set up
+petri inspect <file>...        check files or whole folders; exit code 0 clean, 1 caution, 2 dangerous, 3 unreadable
 petri extract <file> [folder]  inspect, then extract safely
 petri --open <file>...         open the window with these files already being inspected
 petri --data-dir               where Petri keeps its data
@@ -178,6 +204,13 @@ ignored.
 | Claim | Status |
 |---|---|
 | Inspector catches every trick in the table above | **Tested** — 27 unit tests build each hostile file from scratch in memory; checked against a real 600 MB zip bomb in the running app |
+| Safe copies of `.odt`, `.ods`, `.fodt` have no working macro | **Verified** in LibreOffice: the macro runs in the original and not in the copy |
+| `.docm` cleaning | **Tested**, and the copy opens in LibreOffice; not yet opened in Microsoft Office |
+| `.doc` / `.xls` / `.rtf` conversion | **Verified** with LibreOffice on Linux |
+| ClamAV scanning | **Verified** with a stand-in signature, not the full database |
+| Scripts in containers (`.sh`, `.py`, `.ps1`) | **Verified**: no network, read-only system |
+| Defender scanning, Windows Sandbox, *Open with* from the `.msi` | **Written**; needs a run on a Windows desktop |
+| Update panel (check, X, *Install*) | **Verified** on Linux against the real repository; not yet run on Windows |
 | Safe extraction refuses traversal, enforces the budget, cleans up | **Tested** |
 | Windows `.exe` runs, has its icon and version info, no console window | **Verified** on Windows 11 |
 | Portable Windows zip builds | **Verified** |
@@ -212,6 +245,10 @@ using it, so nothing goes missing on upgrade.
 | `src/main.rs` | entry point: the window, or a command-line subcommand |
 | `src/ui/` | `app.rs` (shell, sidebar, background results), `sandboxes.rs`, `downloads.rs`, `theme.rs` |
 | `src/inspect/` | the download inspector: `zip.rs`, `tar.rs` (tar + gzip), `magic.rs` (file types, PDF), `names.rs` (name tricks), `extract.rs` (safe extraction), `service.rs` (worker + Downloads watcher), `tests.rs` |
+| `src/launch/` | the launcher: safe copies, and where programs run |
+| `src/antivirus/` | the antivirus engine, and the rules for scripts and commands |
+| `src/libreoffice.rs`, `src/associate.rs`, `src/setup.rs` | finding LibreOffice, *Open with* on Windows, `petri doctor` |
+| `src/update.rs`, `src/ui/updates.rs` | the update panel: `git pull` for copies built from source |
 | `src/sandbox/` | `PetriSandbox` lifecycle, config, persistence, risk response; the state machines |
 | `src/processes/` | the Docker layer, the monitor rules, and the background `probe` thread |
 | `src/icon_art.rs` | the icon, drawn in code — shared by the window, the `.exe` (via `build.rs`) and the installers |
@@ -224,7 +261,7 @@ using it, so nothing goes missing on upgrade.
 
 ```bash
 cargo run          # the app
-cargo test         # 46 tests: monitor rules, parsers, icon, and the inspector
+cargo test         # monitor rules, parsers, icon, inspector, launcher and command rules
 ```
 
 Rust 2024, stable. Under **WSLg**, run as `LIBGL_ALWAYS_SOFTWARE=1 cargo run` —

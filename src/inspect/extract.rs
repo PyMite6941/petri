@@ -241,23 +241,23 @@ fn extract_gzip(path:&Path,file_name:&str,writer:&mut Writer) -> io::Result<()> 
 // stream on the file. Copying it onto extracted files is what keeps the
 // "this came from the internet" warning in place for anything inside.
 #[cfg(windows)]
-fn read_zone_identifier(path:&Path) -> Option<Vec<u8>> {
+pub(crate) fn read_zone_identifier(path:&Path) -> Option<Vec<u8>> {
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     fs::read(PathBuf::from(stream)).ok()
 }
 
 #[cfg(windows)]
-fn mark_downloaded(path:&Path,zone:&[u8]) {
+pub(crate) fn mark_downloaded(path:&Path,zone:&[u8]) {
     let mut stream = path.as_os_str().to_owned();
     stream.push(":Zone.Identifier");
     let _ = fs::write(PathBuf::from(stream),zone);
 }
 
 #[cfg(not(windows))]
-fn read_zone_identifier(_path:&Path) -> Option<Vec<u8>> {
+pub(crate) fn read_zone_identifier(_path:&Path) -> Option<Vec<u8>> {
     None
 }
 
 #[cfg(not(windows))]
-fn mark_downloaded(_path:&Path,_zone:&[u8]) {}
+pub(crate) fn mark_downloaded(_path:&Path,_zone:&[u8]) {}

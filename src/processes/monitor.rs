@@ -29,6 +29,15 @@ impl Severity {
         matches!(self,Severity::Critical)
     }
 
+    // for the command line: 0 fine, 1 be careful, 2 dangerous
+    pub fn exit_code(&self) -> u8 {
+        match self {
+            Severity::Info => 0,
+            Severity::Warning => 1,
+            Severity::Critical => 2,
+        }
+    }
+
     pub fn label(&self) -> &'static str {
         match self {
             Severity::Info => "INFO",

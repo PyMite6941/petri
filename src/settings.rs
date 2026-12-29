@@ -1,6 +1,7 @@
 // The handful of preferences that should survive a restart. Stored as TOML
 // next to the sandboxes, in the per-user data folder.
 
+use crate::inspect::Feature;
 use serde::{Deserialize,Serialize};
 use std::path::PathBuf;
 
@@ -13,11 +14,22 @@ pub struct Settings {
     pub watch_folder:Option<PathBuf>,
     // flash the taskbar when the watcher finds something
     pub alert_on_findings:bool,
+    // what opened files may do. everything else is switched off.
+    pub allowed_features:Vec<Feature>,
+    // ask GitHub for a newer Petri at start
+    pub check_for_updates:bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { watch_downloads: true, watch_folder: None, alert_on_findings: true }
+        Self {
+            watch_downloads: true,
+            watch_folder: None,
+            alert_on_findings: true,
+            // nearly every PDF uses this one to pick a page or zoom level
+            allowed_features: vec![Feature::PdfAutoActions],
+            check_for_updates: true,
+        }
     }
 }
 

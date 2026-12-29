@@ -325,7 +325,7 @@ pub fn inspect<R:Read + Seek>(
     let mut symlinks:Option<String> = None;
     let mut unsupported:Option<(String,u16)> = None;
     let mut lying:Option<String> = None;
-    let mut macros:Option<String> = None;
+    let mut nested_macros:Option<String> = None;
     let mut ratio_reported = false;
     let mut depth_reported = false;
 
@@ -340,8 +340,10 @@ pub fn inspect<R:Read + Seek>(
         if entry.is_symlink() {
             symlinks.get_or_insert_with(|| format!("{}{}",prefix,entry.name));
         }
-        if entry.name.to_ascii_lowercase().ends_with("vbaproject.bin") {
-            macros.get_or_insert_with(|| format!("{}{}",prefix,entry.name));
+        // the outermost file gets a proper look below; this is the quick check
+        // for a document packed inside another archive
+        if depth > 0 && entry.name.to_ascii_lowercase().ends_with("vbaproject.bin") {
+            nested_macros.get_or_insert_with(|| format!("{}{}",prefix,entry.name));
         }
         if names::is_executable_name(&entry.name) {
             summary.executables += 1;
@@ -399,6 +401,15 @@ pub fn inspect<R:Read + Seek>(
                 format!("A {} hiding behind .{}",inner_kind.label(),looks_like),
                 "This entry's name says it is harmless, but its contents are a program.",
             ).at(format!("{}{}",prefix,entry.name)));
+        }
+
+        if inner_kind == FileKind::Script || names::is_script_name(&entry.name) {
+            // read on past the first 4 KB, so padding cannot hide the rest
+            let mut script = Vec::new();
+            let _ = open_entry(&mut reader,entry).and_then(|stream| stream.take(measured.min(super::MIB)).read_to_end(&mut script));
+            script.retain(|b| *b != 0);
+            let text = String::from_utf8_lossy(&script);
+            findings.extend(crate::antivirus::commands::check(&text).into_iter().map(|f| f.at(format!("{}{}",prefix,entry.name))));
         }
 
         if inner_kind.is_archive() {
@@ -473,7 +484,12 @@ pub fn inspect<R:Read + Seek>(
             "This entry decompresses to more than the archive says it should. Tools that trust the stated size can be overrun - a classic zip bomb trick.",
         ).at(location));
     }
-    if let Some(location) = macros {
+    // a document's own macros and templates. skipped for a bomb, which is
+    // already dangerous and not worth decompressing any more of
+    if depth == 0 && !budget.exhausted && overlap.is_none() {
+        findings.extend(super::office::check(&mut reader,&directory.entries));
+    }
+    if let Some(location) = nested_macros {
         findings.push(Finding::new(
             Severity::Warning,
             "Office document with macros",

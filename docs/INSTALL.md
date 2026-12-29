@@ -1,5 +1,7 @@
 # Installing and packaging Petri
 
+**Setting Petri up to use it? See [SETUP.md](SETUP.md).**
+
 Most people want the [Releases page](https://github.com/PyMite6941/petri/releases)
 — see the README's *Install* section. This page is for building it yourself.
 
@@ -27,6 +29,8 @@ cargo run --release
 
 Build output goes to `dist/`, not `target/` (see `.cargo/config.toml`), so the
 binary is `dist/release/petri` (`petri.exe` on Windows).
+
+A copy built this way can [update itself with `git pull`](SETUP.md#updating).
 
 ---
 
@@ -67,6 +71,8 @@ which is why the build script never accepts it for you.
   share one taskbar button.
 - Adds **Inspect with Petri** to the right-click menu of every file (on
   Windows 11 it's under *Show more options*). It runs `petri.exe --open "<file>"`.
+- Adds Petri to **Open with** for documents, archives and scripts, and **Launch
+  with Petri** to the same right-click menu. It never makes itself the default.
 - Optional desktop shortcut: `msiexec /i Petri-<version>-windows-x64.msi DESKTOPSHORTCUT=1`.
 - Upgrades in place when you install a newer version, and uninstalls from
   *Settings → Apps*. Your data in `%LOCALAPPDATA%\Petri` is kept.
@@ -103,13 +109,14 @@ No root needed. It installs:
 | binary | `~/.local/bin/petri` |
 | icon | `~/.local/share/icons/hicolor/256x256/apps/petri.png` (exported by `petri --export-icon`) |
 | launcher | `~/.local/share/applications/petri.desktop` |
+| *Open With* for documents | `~/.local/share/applications/petri-launch.desktop` |
 
 After that Petri is in your applications menu; pin it from the dock. It's also
 offered under *Open With* for archives, programs and PDFs, which opens it with
 the file already being inspected. The window's app ID is `petri`, matching the
 launcher's `StartupWMClass`, so the dock groups them.
 
-`./packaging/linux/uninstall.sh` removes those three files and leaves your data
+`./packaging/linux/uninstall.sh` removes those files and leaves your data
 in `~/.local/share/petri`.
 
 **WSLg:** run with `LIBGL_ALWAYS_SOFTWARE=1` — see the README.

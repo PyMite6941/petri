@@ -4,7 +4,8 @@
 // on the UI thread would freeze the window. One worker thread takes jobs in
 // order; the watcher thread only notices new files and queues them.
 
-use super::{Limits,Report,Source,inspect_path};
+use super::{Limits,Report,Source};
+use crate::antivirus::inspect_file;
 use std::collections::HashMap;
 use std::path::{Path,PathBuf};
 use std::sync::atomic::{AtomicUsize,Ordering};
@@ -42,7 +43,7 @@ impl InspectService {
                 .name("petri-inspector".into())
                 .spawn(move || {
                     for (path,source) in job_receiver {
-                        let outcome = match inspect_path(&path,&limits,source) {
+                        let outcome = match inspect_file(&path,&limits,source) {
                             Ok(report) => Outcome::Done(report),
                             Err(error) => Outcome::Failed { path, error: error.to_string() },
                         };
@@ -65,6 +66,12 @@ impl InspectService {
     pub fn inspect(&self,path:PathBuf) {
         self.pending.fetch_add(1,Ordering::SeqCst);
         let _ = self.jobs.send((path,Source::Manual));
+    }
+
+    // the same, for a file someone is waiting to open
+    pub fn inspect_to_launch(&self,path:PathBuf) {
+        self.pending.fetch_add(1,Ordering::SeqCst);
+        let _ = self.jobs.send((path,Source::Launch));
     }
 
     pub fn pending(&self) -> usize {

@@ -1,11 +1,5 @@
 // What a file really is, from its first bytes - not from its name.
 
-use super::{Finding,MIB};
-use crate::processes::monitor::Severity;
-use std::fs::File;
-use std::io::{self,Read};
-use std::path::Path;
-
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum FileKind {
     Zip,
@@ -30,6 +24,7 @@ pub enum FileKind {
     Ole,
     DiskImage,
     Pdf,
+    Rtf,
     Png,
     Jpeg,
     Gif,
@@ -58,6 +53,7 @@ impl FileKind {
             FileKind::Ole => "Office document or installer (OLE)",
             FileKind::DiskImage => "disk image",
             FileKind::Pdf => "PDF",
+            FileKind::Rtf => "RTF document",
             FileKind::Png => "PNG image",
             FileKind::Jpeg => "JPEG image",
             FileKind::Gif => "GIF image",
@@ -165,6 +161,10 @@ pub fn sniff(head:&[u8]) -> FileKind {
     if starts(b"%PDF-") {
         return FileKind::Pdf;
     }
+    // Word accepts a header cut short
+    if starts(b"{\\rt") {
+        return FileKind::Rtf;
+    }
     if starts(&[0x89,b'P',b'N',b'G']) {
         return FileKind::Png;
     }
@@ -180,6 +180,10 @@ pub fn sniff(head:&[u8]) -> FileKind {
     // ISO 9660 keeps its marker 32 KB in; VHDX and VHD have their own
     if starts(b"vhdxfile") || starts(b"conectix") {
         return FileKind::DiskImage;
+    }
+    // readers accept a PDF that starts a little way into the file
+    if head[..head.len().min(1024 + 5)].windows(5).any(|window| window == b"%PDF-") {
+        return FileKind::Pdf;
     }
     if !head.is_empty() && looks_like_text(head) {
         return FileKind::Text;
@@ -210,8 +214,11 @@ pub fn expected_kind(extension:&str) -> Option<&'static [FileKind]> {
         "zst" => &[Zstd],
         "cab" => &[Cab],
         "exe" | "dll" | "scr" | "sys" | "com" | "cpl" | "ocx" => &[WindowsProgram],
-        "msi" | "doc" | "xls" | "ppt" | "msg" => &[Ole],
+        "msi" | "xls" | "ppt" | "msg" => &[Ole],
+        // Word has always saved RTF under this name too
+        "doc" => &[Ole,Rtf],
         "pdf" => &[Pdf],
+        "rtf" => &[Rtf],
         "png" => &[Png],
         "jpg" | "jpeg" => &[Jpeg],
         "gif" => &[Gif],
@@ -236,49 +243,4 @@ pub fn is_harmless_looking(kind:FileKind) -> bool {
             | FileKind::Ole
             | FileKind::Zip
     )
-}
-
-// ----------------------------------------------------------------------- pdf
-
-// PDF can carry JavaScript, actions that run when the document opens, and
-// commands that launch programs. Look for the names those features use.
-// PDF objects can be compressed, which hides these from a byte search, so a
-// clean result here is weak evidence; a hit is strong evidence.
-pub fn check_pdf(path:&Path) -> io::Result<Vec<Finding>> {
-    const SCAN_LIMIT:u64 = 64 * MIB;
-    let mut bytes = Vec::new();
-    File::open(path)?.take(SCAN_LIMIT).read_to_end(&mut bytes)?;
-
-    let has = |token:&[u8]| bytes.windows(token.len()).any(|window| window == token);
-    let mut findings = Vec::new();
-
-    if has(b"/Launch") {
-        findings.push(Finding::new(
-            Severity::Critical,
-            "PDF tries to launch a program",
-            "This PDF contains a /Launch action, which asks your PDF reader to run a program or command. Legitimate documents have no reason to do that.",
-        ));
-    }
-    if has(b"/JavaScript") || has(b"/JS") {
-        findings.push(Finding::new(
-            Severity::Warning,
-            "PDF contains JavaScript",
-            "Scripts in PDFs are rare in ordinary documents and are a common way to exploit PDF readers. Open it in a browser's built-in viewer, which sandboxes it, rather than a desktop reader.",
-        ));
-    }
-    if has(b"/OpenAction") || has(b"/AA") {
-        findings.push(Finding::new(
-            Severity::Info,
-            "PDF runs an action when opened",
-            "It asks the reader to do something automatically on open. Often harmless (jump to a page), but worth knowing alongside any other finding.",
-        ));
-    }
-    if has(b"/EmbeddedFile") {
-        findings.push(Finding::new(
-            Severity::Warning,
-            "PDF has files attached inside it",
-            "Attachments inside a PDF are not shown until you look for them, and are a way to slip a program past email and download filters.",
-        ));
-    }
-    Ok(findings)
 }

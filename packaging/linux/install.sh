@@ -29,6 +29,7 @@ mkdir -p "$bin_dir" "$data_dir/applications" "$data_dir/icons/hicolor/256x256/ap
 install -m 755 "$binary" "$bin_dir/petri"
 "$bin_dir/petri" --export-icon "$data_dir/icons/hicolor/256x256/apps/petri.png"
 install -m 644 "$repo/packaging/linux/petri.desktop" "$data_dir/applications/petri.desktop"
+install -m 644 "$repo/packaging/linux/petri-launch.desktop" "$data_dir/applications/petri-launch.desktop"
 
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$data_dir/applications" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q "$data_dir/icons/hicolor" || true

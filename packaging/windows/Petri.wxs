@@ -86,11 +86,110 @@
       </RegistryKey>
     </Component>
 
+    <!-- the "Open with" list, and right-click > "Launch with Petri". The same
+         entries are in src/associate.rs, and a test checks that they match. -->
+    <Component Id="OpenWith" Directory="INSTALLFOLDER" Guid="C4A7D1E9-2B5F-4C83-A6E0-91D3F7B8A254">
+      <RegistryKey Root="HKCU" Key="Software\Classes\*\shell\PetriLaunch">
+        <RegistryValue Type="string" Value="Launch with Petri" />
+        <RegistryValue Name="Icon" Type="string" Value="[INSTALLFOLDER]petri.exe,0" />
+        <RegistryValue Key="command" Type="string" Value="&quot;[INSTALLFOLDER]petri.exe&quot; --launch &quot;%1&quot;" KeyPath="yes" />
+      </RegistryKey>
+      <RegistryKey Root="HKCU" Key="Software\Classes\PyMite6941.Petri.File">
+        <RegistryValue Type="string" Value="File opened with Petri" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="[INSTALLFOLDER]petri.exe,0" />
+        <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]petri.exe&quot; --launch &quot;%1&quot;" />
+      </RegistryKey>
+      <RegistryKey Root="HKCU" Key="Software\Classes\Applications\petri.exe">
+        <RegistryValue Name="FriendlyAppName" Type="string" Value="Petri" />
+        <RegistryValue Key="DefaultIcon" Type="string" Value="[INSTALLFOLDER]petri.exe,0" />
+        <RegistryValue Key="shell\open\command" Type="string" Value="&quot;[INSTALLFOLDER]petri.exe&quot; --launch &quot;%1&quot;" />
+        <RegistryValue Key="SupportedTypes" Name=".doc" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".docx" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".docm" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".dot" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".dotx" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".dotm" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".xls" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".xlsx" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".xlsm" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".xlsb" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".xltx" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".xltm" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".ppt" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".pptx" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".pptm" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".pps" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".ppsx" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".ppsm" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".potx" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".potm" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".odt" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".ods" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".odp" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".rtf" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".pdf" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".ps1" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".vbs" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".js" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".wsf" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".hta" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".py" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".sh" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".jar" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".zip" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".7z" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".rar" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".gz" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".tar" Type="string" Value="" />
+        <RegistryValue Key="SupportedTypes" Name=".tgz" Type="string" Value="" />
+      </RegistryKey>
+      <RegistryValue Root="HKCU" Key="Software\Classes\.doc\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.docx\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.docm\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.dot\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.dotx\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.dotm\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.xls\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.xlsx\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.xlsm\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.xlsb\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.xltx\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.xltm\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.ppt\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.pptx\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.pptm\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.pps\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.ppsx\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.ppsm\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.potx\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.potm\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.odt\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.ods\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.odp\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.rtf\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.pdf\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.ps1\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.vbs\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.js\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.wsf\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.hta\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.py\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.sh\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.jar\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.zip\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.7z\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.rar\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.gz\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.tar\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+      <RegistryValue Root="HKCU" Key="Software\Classes\.tgz\OpenWithProgids" Name="PyMite6941.Petri.File" Type="string" Value="" />
+    </Component>
+
     <Feature Id="Main" Title="Petri" Level="1">
       <ComponentRef Id="App" />
       <ComponentRef Id="StartMenuShortcut" />
       <ComponentRef Id="DesktopShortcut" />
       <ComponentRef Id="ContextMenu" />
+      <ComponentRef Id="OpenWith" />
     </Feature>
   </Package>
 </Wix>

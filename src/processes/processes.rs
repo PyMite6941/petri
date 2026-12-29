@@ -220,6 +220,20 @@ impl PetriProcess {
         }
     }
 
+    // the last lines the program printed. it may print anything, so control
+    // characters are removed and long lines cut.
+    pub fn last_output(sandbox_id:u64) -> Vec<String> {
+        let Ok(output) = platform::command("docker").args(["logs","--tail","40",&Self::container_name(sandbox_id)]).output() else {
+            return Vec::new();
+        };
+        [output.stdout,output.stderr]
+            .iter()
+            .flat_map(|bytes| String::from_utf8_lossy(bytes).lines().map(String::from).collect::<Vec<_>>())
+            .map(|line| line.chars().filter(|c| !c.is_control()).take(300).collect::<String>())
+            .filter(|line| !line.trim().is_empty())
+            .collect()
+    }
+
     pub fn unpause(&mut self,sandbox_id:u64) -> Result<(),SandboxError> {
         match self {
             PetriProcess::Container { .. } => {

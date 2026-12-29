@@ -520,7 +520,14 @@ impl PetriApp {
         if let Some(seed) = self.form.seed_file.take() {
             if files.is_dir() {
                 match copy_into(&seed,&files) {
-                    Ok(name) => self.log(id,format!("copied {} into files/",name)),
+                    Ok(name) => {
+                        self.log(id,format!("copied {} into files/",name));
+                        if self.form.seed_executable {
+                            if let Err(error) = crate::platform::make_executable(&files.join(&name)) {
+                                self.toast(format!("Could not mark the program as runnable: {}",error),theme::DANGER);
+                            }
+                        }
+                    }
                     Err(error) => self.toast(format!("Could not copy the file in: {}",error),theme::DANGER),
                 }
             }
