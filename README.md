@@ -210,6 +210,7 @@ ignored.
 | ClamAV scanning | **Verified** with a stand-in signature, not the full database |
 | Scripts in containers (`.sh`, `.py`, `.ps1`) | **Verified**: no network, read-only system |
 | Defender scanning, Windows Sandbox, *Open with* from the `.msi` | **Written**; needs a run on a Windows desktop |
+| Update panel (check, X, *Install*) | **Verified** on Linux against the real repository; not yet run on Windows |
 | Safe extraction refuses traversal, enforces the budget, cleans up | **Tested** |
 | Windows `.exe` runs, has its icon and version info, no console window | **Verified** on Windows 11 |
 | Portable Windows zip builds | **Verified** |
@@ -247,6 +248,7 @@ using it, so nothing goes missing on upgrade.
 | `src/launch/` | the launcher: safe copies, and where programs run |
 | `src/antivirus/` | the antivirus engine, and the rules for scripts and commands |
 | `src/libreoffice.rs`, `src/associate.rs`, `src/setup.rs` | finding LibreOffice, *Open with* on Windows, `petri doctor` |
+| `src/update.rs`, `src/ui/updates.rs` | the update panel: `git pull` for copies built from source |
 | `src/sandbox/` | `PetriSandbox` lifecycle, config, persistence, risk response; the state machines |
 | `src/processes/` | the Docker layer, the monitor rules, and the background `probe` thread |
 | `src/icon_art.rs` | the icon, drawn in code — shared by the window, the `.exe` (via `build.rs`) and the installers |

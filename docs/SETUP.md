@@ -99,6 +99,25 @@ install Docker Desktop, LibreOffice, and ClamAV (`petri doctor` lists the steps)
 
 ---
 
+## Updating
+
+**Built from source** (you ran `git clone` and `cargo run`): when Petri starts it
+asks GitHub whether there is anything new. If there is, a panel appears. The
+**X** closes it until next time. **Install** runs `git pull` in Petri's source
+folder. That only fetches the new source code, so afterwards close Petri and run
+`cargo run --release` there, as the panel says.
+
+- You need [git](https://git-scm.com/downloads), and to be on the `master` branch.
+- Petri only updates from the official repository. It never merges, and it stops
+  rather than overwrite a file you changed.
+- To stop it asking, or to ask right away: **Setup & about** → **Updates**.
+
+**Installed from the `.msi`, `.zip` or `.tar.gz`:** there is no source folder to
+pull into, so no panel appears. Get the new version from the
+[Releases page](https://github.com/PyMite6941/petri/releases).
+
+---
+
 ## Try it out
 
 ```text
