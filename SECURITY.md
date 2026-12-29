@@ -4,9 +4,9 @@ Petri is an unfinished containment lab for **benign, self-written** malware
 simulations, plus a download inspector that checks files before you open them.
 Treat everything here as experimental.
 
-## The download inspector is not antivirus
+## Petri does not replace your antivirus
 
-It detects *tricks* - zip bombs, path traversal, disguised programs,
+Petri asks Defender or ClamAV about known malware. Its own checks detect *tricks* - zip bombs, path traversal, disguised programs,
 uninspectable archives, risky PDF and Office content - not malware. A clean
 report means none of those tricks were found, not that a file is safe to run.
 Its exact rules and known gaps are in `docs/DOWNLOAD-INSPECTOR.md`.
@@ -29,11 +29,13 @@ its own merits.
 
 ## Reporting a vulnerability
 
-Two bug classes matter most here:
+Three bug classes matter most here:
 
 - **Containment escape** — anything that lets a sandboxed process touch the
   host filesystem, network, registry or processes outside its sandbox
   directory.
+- **Launcher bypass** — a document whose macros, scripts or remote content still
+  work in the safe copy, or a script that runs outside a sandbox.
 - **Inspector or extractor bypass** — a file that does one of the things in
   `docs/DOWNLOAD-INSPECTOR.md` (expands past the budget, writes outside the
   extraction folder, hides a program behind a harmless name...) without Petri

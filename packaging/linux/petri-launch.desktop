@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Petri (launch safely)
+Comment=Open a file with macros and scripts switched off
+Exec=petri --launch %f
+Icon=petri
+Terminal=false
+NoDisplay=true
+StartupWMClass=petri
+MimeType=application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.ms-word.document.macroEnabled.12;application/msword;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel.sheet.macroEnabled.12;application/vnd.ms-excel;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.ms-powerpoint.presentation.macroEnabled.12;application/vnd.ms-powerpoint;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;application/vnd.oasis.opendocument.presentation;application/rtf;application/pdf;application/x-shellscript;text/x-python;

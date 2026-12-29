@@ -48,7 +48,7 @@ jobs:
           stage="Petri-$version-linux-x64"
           mkdir -p "$stage/packaging/linux"
           cp dist/release/petri LICENSE NOTICE README.md "$stage/"
-          cp packaging/linux/petri.desktop packaging/linux/install.sh packaging/linux/uninstall.sh "$stage/packaging/linux/"
+          cp packaging/linux/petri.desktop packaging/linux/petri-launch.desktop packaging/linux/install.sh packaging/linux/uninstall.sh "$stage/packaging/linux/"
           mkdir -p dist/package
           tar czf "dist/package/$stage.tar.gz" "$stage"
       - uses: actions/upload-artifact@v4

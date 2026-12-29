@@ -4,6 +4,10 @@
 #![cfg_attr(all(windows,not(debug_assertions)),windows_subsystem = "windows")]
 
 use petri::inspect::{self,Limits,Source,Verdict};
+use petri::inspect::Feature;
+use petri::launch::{self,Policy,Plan};
+use petri::settings::Settings;
+use petri::{antivirus,associate,libreoffice,setup};
 use petri::{icon,paths,platform};
 use petri::ui::app::PetriApp;
 use std::path::PathBuf;
@@ -15,13 +19,26 @@ Petri - sandbox manager and download inspector
 USAGE
   petri                          open the app
   petri --open <file>...         open the app and inspect these files
-  petri inspect <file>...        check downloads for zip bombs and other tricks
+  petri --launch <file>          open the app ready to launch this file or program
+  petri launch <file> [options]  open a file with macros and scripts taken out
+  petri inspect <file>...        check files, or every file in a folder, for
+                                 malware, zip bombs and other tricks
+  petri check '<command>'        say what a command would do, without running it
+  petri doctor                   check that everything Petri uses is set up
+  petri --register               Windows: add Petri to 'Open with' (--unregister undoes it)
   petri extract <file> [folder]  safely extract a zip / tar / tar.gz / gz
   petri --data-dir               print where Petri keeps its data
   petri --export-icon <file>     write the icon as .png or .ico (for packaging)
   petri --version
 
-EXIT CODES (inspect)
+LAUNCH OPTIONS
+  --allow <list>   let these run, e.g. --allow macros,pdf-scripts
+                   (macros, remote-content, dde, pdf-scripts, pdf-launch, pdf-auto-actions)
+  --no-open        make the safe copy and print where it is, but open nothing
+  --direct         run a program outside any sandbox - only if you trust it.
+                   Scripts always need a sandbox.
+
+EXIT CODES (inspect, check)
   0 nothing found   1 be careful   2 dangerous   3 could not read a file
 
 Set PETRI_HOME to keep data somewhere other than the default folder.
@@ -30,12 +47,15 @@ Set PETRI_HOME to keep data somewhere other than the default folder.
 fn main() -> ExitCode {
     let args:Vec<String> = std::env::args().skip(1).collect();
     if args.is_empty() {
-        return run_gui(Vec::new());
+        return run_gui(Vec::new(),None);
     }
     // the window, with files already queued for inspection. this is what the
     // installer's "Inspect with Petri" right-click entry runs.
     if args[0] == "--open" {
-        return run_gui(args[1..].iter().map(PathBuf::from).collect());
+        return run_gui(args[1..].iter().map(PathBuf::from).collect(),None);
+    }
+    if args[0] == "--launch" {
+        return run_gui(Vec::new(),args.get(1).map(PathBuf::from));
     }
 
     // anything on the command line is a terminal session, so borrow the
@@ -44,6 +64,26 @@ fn main() -> ExitCode {
 
     match args[0].as_str() {
         "inspect" | "scan" => cli_inspect(&args[1..]),
+        "check" => cli_check(&args[1..]),
+        "doctor" => {
+            let checks = setup::checks();
+            print!("{}",setup::to_text(&checks));
+            ExitCode::from(if checks.iter().all(|c| c.ok) { 0 } else { 1 })
+        }
+        "--register" | "--unregister" => {
+            let adding = args[0] == "--register";
+            match if adding { associate::register() } else { associate::unregister() } {
+                Ok(()) => {
+                    println!("{}",if adding { "Petri is now in the \"Open with\" list and the right-click menu." } else { "Petri is no longer in the \"Open with\" list or the right-click menu." });
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    eprintln!("petri: {}",error);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "launch" => cli_launch(&args[1..]),
         "extract" => cli_extract(&args[1..]),
         "--data-dir" => {
             println!("{}",paths::data_dir().display());
@@ -77,7 +117,7 @@ fn main() -> ExitCode {
     }
 }
 
-fn run_gui(open:Vec<PathBuf>) -> ExitCode {
+fn run_gui(open:Vec<PathBuf>,launch:Option<PathBuf>) -> ExitCode {
     platform::set_app_user_model_id();
 
     let options = eframe::NativeOptions {
@@ -95,7 +135,7 @@ fn run_gui(open:Vec<PathBuf>) -> ExitCode {
     let result = eframe::run_native(
         "Petri",
         options,
-        Box::new(move |creation_context| Ok(Box::new(PetriApp::new(&creation_context.egui_ctx,open)))),
+        Box::new(move |creation_context| Ok(Box::new(PetriApp::new(&creation_context.egui_ctx,open,launch)))),
     );
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -113,8 +153,18 @@ fn cli_inspect(files:&[String]) -> ExitCode {
     }
     let limits = Limits::default();
     let mut worst = 0u8;
+    let mut paths = Vec::new();
     for file in files {
-        match inspect::inspect_path(&PathBuf::from(file),&limits,Source::Manual) {
+        let path = PathBuf::from(file);
+        if path.is_dir() { inspect::files_under(&path,&mut paths) } else { paths.push(path) }
+    }
+    let many = paths.len() > files.len();
+    let engine = antivirus::find_engine();
+    let (mut clean,total) = (0,paths.len());
+    for (file,result) in antivirus::inspect_all(&paths,&limits,Source::Manual,engine.as_ref()) {
+        match result {
+            // in a big folder, only the files worth reading about
+            Ok(report) if many && report.verdict() == Verdict::Clean => clean += 1,
             Ok(report) => {
                 print!("{}",report.to_text());
                 println!();
@@ -126,12 +176,113 @@ fn cli_inspect(files:&[String]) -> ExitCode {
                 worst = worst.max(code);
             }
             Err(error) => {
-                eprintln!("{}: {}\n",file,error);
+                eprintln!("{}: {}\n",file.display(),error);
                 worst = worst.max(3);
             }
         }
     }
+    if many {
+        println!("{} files checked, {} clean",total,clean);
+        if engine.is_none() {
+            println!("no antivirus engine was used - run petri doctor to see why");
+        }
+    }
     ExitCode::from(worst)
+}
+
+fn cli_check(words:&[String]) -> ExitCode {
+    let command = words.join(" ");
+    if command.trim().is_empty() {
+        eprintln!("petri: check needs a command, in quotes");
+        return ExitCode::from(3);
+    }
+    let findings = antivirus::commands::check(&command);
+    if findings.is_empty() {
+        println!("Nothing harmful recognised. That is not a promise that it is safe.");
+    }
+    for finding in &findings {
+        println!("[{}] {} ({})\n    {}",finding.severity.label(),finding.title,finding.location.as_deref().unwrap_or(""),finding.detail);
+    }
+    ExitCode::from(findings.iter().map(|f| f.severity.exit_code()).max().unwrap_or(0))
+}
+
+fn cli_launch(args:&[String]) -> ExitCode {
+    let mut policy = Policy::new(&Settings::load().allowed_features);
+    let (mut open,mut direct) = (true,false);
+    let mut file = None;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--no-open" => open = false,
+            "--direct" => direct = true,
+            "--allow" => {
+                for key in args.next().map(String::as_str).unwrap_or("").split(',') {
+                    let Some(feature) = Feature::from_key(key.trim()) else {
+                        eprintln!("petri: --allow does not know '{}'",key);
+                        return ExitCode::from(1);
+                    };
+                    policy.set(feature,true);
+                }
+            }
+            other if other.starts_with("--") => {
+                eprintln!("petri: launch has no option '{}'",other);
+                return ExitCode::from(1);
+            }
+            other if file.is_none() => file = Some(PathBuf::from(other)),
+            _ => {
+                eprintln!("petri: launch takes one file at a time");
+                return ExitCode::from(1);
+            }
+        }
+    }
+    let Some(file) = file else {
+        eprintln!("petri: launch needs a file");
+        return ExitCode::from(1);
+    };
+
+    let limits = Limits::default();
+    let report = match antivirus::inspect_file(&file,&limits,Source::Launch) {
+        Ok(report) => report,
+        Err(error) => {
+            eprintln!("petri: {}: {}",file.display(),error);
+            return ExitCode::from(3);
+        }
+    };
+    print!("{}",report.to_text());
+
+    let is_program = launch::plan(&report,&policy) == Plan::Program;
+    if is_program && !direct {
+        eprintln!("\npetri: this is a program. Use `petri --launch` to run it in a sandbox, or add --direct to run it as it is (scripts cannot use --direct).");
+        return ExitCode::from(2);
+    }
+    let ready = if is_program {
+        launch::prepare_program(&report,&limits).map(|path| launch::Ready { path, removed: Vec::new() })
+    } else {
+        launch::prepare(&report,&policy,&limits)
+    };
+    let ready = match ready {
+        Ok(ready) => ready,
+        Err(error) => {
+            eprintln!("\npetri: not opened: {}",error);
+            return ExitCode::from(2);
+        }
+    };
+    for feature in &ready.removed {
+        println!("\nremoved: {}",feature.label());
+    }
+    if !open {
+        println!("\nready to open: {}",ready.path.display());
+        return ExitCode::SUCCESS;
+    }
+    println!("\nopening {}",ready.path.display());
+    let opened = if is_program { platform::run_program(&ready.path) } else { libreoffice::open(&ready.path) };
+    match opened {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("petri: could not open it: {}",error);
+            ExitCode::from(1)
+        }
+    }
 }
 
 fn cli_extract(args:&[String]) -> ExitCode {
@@ -147,7 +298,7 @@ fn cli_extract(args:&[String]) -> ExitCode {
         .unwrap_or_else(|| PathBuf::from("."));
     let limits = Limits::default();
 
-    let report = match inspect::inspect_path(&path,&limits,Source::Manual) {
+    let report = match antivirus::inspect_file(&path,&limits,Source::Manual) {
         Ok(report) => report,
         Err(error) => {
             eprintln!("petri: {}: {}",file,error);

@@ -11,8 +11,9 @@ It is a **trick detector**. It reads a file's bytes — never opens, runs or
 extracts it — and looks for the techniques used to make downloads harmful or to
 hide what they are.
 
-It is **not antivirus**. It has no signatures and doesn't know whether a given
-program is malicious. A *Clean* verdict means "none of these tricks", not "safe
+It has no signatures of its own. Known malware is recognised by the antivirus
+engine on your computer, which Petri runs on each file (see
+[LAUNCHER.md](LAUNCHER.md)). A *Clean* verdict means "none of these tricks", not "safe
 to run". For an unknown program, copy the SHA-256 from the report and look it
 up, or run it inside a sandbox.
 
@@ -99,11 +100,17 @@ count and an example.
 | PDF with embedded files | Warning |
 | PDF with an automatic open action | Info |
 | Office document containing `vbaProject.bin` (macros) | Warning |
+| Office content fetched from another computer (template, object) | Warning |
+| Office picture fetched from another computer | Info |
+| DDE command in Word, Excel, OpenDocument, RTF or CSV | Warning |
+| Embedded file or ActiveX control in an Office document | Warning |
+| Excel 4 macro sheet | Warning |
+| PDF part that could not be checked | Warning |
+| Script that would do harm (see `src/antivirus/commands.rs`) | Warning or Critical |
 | Legacy OLE Office document (`.doc`, `.xls`, `.ppt`) | Warning — may hold macros, not inspected |
 
-PDF checks are a byte search over the first 64 MB. PDF objects can be
-compressed, which hides these names from a byte search — so a hit is strong
-evidence and a miss is weak evidence.
+PDF checks cover the first 64 MB, including names written with `#xx` escapes and
+objects packed into compressed object streams.
 
 ## Safe extraction
 
@@ -158,11 +165,11 @@ identical on every platform.
 
 ## Known gaps
 
-- No signatures: Petri can't tell a malicious program from a harmless one.
+- No signatures of its own: without Defender or ClamAV, Petri can't tell a
+  malicious program from a harmless one.
 - 7z, RAR, xz, bzip2, zstd and cab archives are not opened.
 - Zip entries compressed with anything but stored/deflate (Deflate64, LZMA,
   bzip2, zstd, AES) aren't decompressed or measured.
-- PDF checks miss names hidden inside compressed object streams.
 - The watcher only looks at the top level of the folder, not subfolders.
 
 Found a way past a rule? That's a security report — see `SECURITY.md`.
