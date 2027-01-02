@@ -40,9 +40,20 @@ pub fn can_run(report:&Report) -> bool {
     names::extension(&report.file_name).is_some_and(|e| command_for(&e).is_some())
 }
 
-fn configuration(folder:&Path,command:&str,network:bool) -> String {
+// `folder`: the one folder the sandbox may look into, if any
+fn configuration(folder:Option<&Path>,command:&str,network:bool) -> String {
     let escape = |text:&str| quick_xml::escape::escape(text).into_owned();
-    let folder = escape(&folder.display().to_string());
+    let folders = folder.map(|folder| format!(
+        "
+  <MappedFolders>
+    <MappedFolder>
+      <HostFolder>{}</HostFolder>
+      <SandboxFolder>{INSIDE}</SandboxFolder>
+      <ReadOnly>true</ReadOnly>
+    </MappedFolder>
+  </MappedFolders>",
+        escape(&folder.display().to_string()),
+    )).unwrap_or_default();
     let command = escape(command);
     let network = if network { "Enable" } else { "Disable" };
     format!(
@@ -52,14 +63,7 @@ fn configuration(folder:&Path,command:&str,network:bool) -> String {
   <AudioInput>Disable</AudioInput>
   <VideoInput>Disable</VideoInput>
   <PrinterRedirection>Disable</PrinterRedirection>
-  <ClipboardRedirection>Disable</ClipboardRedirection>
-  <MappedFolders>
-    <MappedFolder>
-      <HostFolder>{folder}</HostFolder>
-      <SandboxFolder>{INSIDE}</SandboxFolder>
-      <ReadOnly>true</ReadOnly>
-    </MappedFolder>
-  </MappedFolders>
+  <ClipboardRedirection>Disable</ClipboardRedirection>{folders}
   <LogonCommand>
     <Command>{command}</Command>
   </LogonCommand>
@@ -75,16 +79,37 @@ pub fn prepare(file:&Path,network:bool,parent:&Path) -> Result<PathBuf,String> {
     let extension = names::extension(&file.to_string_lossy()).unwrap_or_default();
     let command = command_for(&extension).ok_or("Windows Sandbox cannot run this kind of file")?;
     let failed = |e:std::io::Error| format!("could not set up the sandbox folder: {}",e);
-    fs::create_dir_all(parent).map_err(failed)?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
-    let folder = parent.join(format!("run-{}",stamp));
+    let folder = new_folder(parent).map_err(failed)?;
     let shared = folder.join("files");
-    fs::create_dir(&folder).map_err(failed)?;
     fs::create_dir(&shared).map_err(failed)?;
     let shared = std::path::absolute(&shared).map_err(failed)?;
     fs::copy(file,shared.join(format!("program.{}",extension))).map_err(failed)?;
     let settings = folder.join("petri.wsb");
-    fs::write(&settings,configuration(&shared,&command,network)).map_err(failed)?;
+    fs::write(&settings,configuration(Some(&shared),&command,network)).map_err(failed)?;
+    Ok(settings)
+}
+
+fn new_folder(parent:&Path) -> std::io::Result<PathBuf> {
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let folder = parent.join(format!("run-{}",stamp));
+    fs::create_dir_all(parent)?;
+    fs::create_dir(&folder)?;
+    Ok(folder)
+}
+
+// A sandbox that opens one website in Edge. It needs the network for that, but
+// it can see none of your files.
+pub fn prepare_link(url:&url::Url,parent:&Path) -> Result<PathBuf,String> {
+    // Edge turns anything else into a search or a program
+    if !matches!(url.scheme(),"http" | "https") {
+        return Err("this is not a website".into());
+    }
+    // quotes cannot get out: a parsed address has them written as %22. A
+    // quote is the only thing that could end this argument early
+    let address = url.as_str().replace('"',"%22");
+    let command = format!("cmd.exe /c start \"Petri\" msedge --no-first-run \"{}\"",address);
+    let settings = new_folder(parent).map_err(|e| format!("could not set up the sandbox folder: {}",e))?.join("petri.wsb");
+    fs::write(&settings,configuration(None,&command,true)).map_err(|e| format!("could not set up the sandbox: {}",e))?;
     Ok(settings)
 }
 
@@ -106,5 +131,17 @@ mod tests {
         assert!(settings.with_file_name("files").join("program.bat").is_file());
         assert!(prepare(&hostile,true,&parent).map(|p| fs::read_to_string(p).unwrap()).unwrap().contains("<Networking>Enable"));
         assert!(prepare(Path::new("x.sh"),false,&parent).is_err());
+    }
+
+    #[test]
+    fn a_link_cannot_add_commands() {
+        let parent = std::env::temp_dir().join(format!("petri-wsb-link-{}",std::process::id()));
+        let url = url::Url::parse("https://example.com/a\"&calc&\"?b=\"&calc#c\"&calc</Command>").unwrap();
+        let text = fs::read_to_string(prepare_link(&url,&parent).unwrap()).unwrap();
+        assert_eq!(text.matches("&quot;").count(),4,"{}",text);
+        assert_eq!(text.matches("</Command>").count(),1);
+        assert!(!text.contains("MappedFolder"));
+        assert!(prepare_link(&url::Url::parse("file:///c:/x").unwrap(),&parent).is_err());
+        fs::remove_dir_all(&parent).unwrap();
     }
 }

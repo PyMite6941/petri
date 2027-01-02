@@ -163,6 +163,22 @@ pub fn open(path:&Path) -> std::io::Result<()> {
     Ok(())
 }
 
+// Open a web address in the user's browser. The caller has already made sure
+// that it is http or https, because this would start any program registered for
+// any kind of link.
+pub fn open_url(url:&str) -> std::io::Result<()> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        return Err(std::io::Error::other("not a web address"));
+    }
+    #[cfg(windows)]
+    shell_execute_text(url.as_ref(),None,None)?;
+    #[cfg(target_os = "macos")]
+    command("open").arg(url).spawn()?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    command("xdg-open").arg(url).spawn()?;
+    Ok(())
+}
+
 // Downloads arrive without permission to run on Linux and macOS. Only used on
 // the copy inside a sandbox. Windows has no such permission.
 pub fn make_executable(path:&Path) -> std::io::Result<()> {
@@ -196,6 +212,11 @@ pub fn run_program(path:&Path) -> std::io::Result<()> {
 // the internet" warning still appear.
 #[cfg(windows)]
 fn shell_execute(path:&Path,verb:Option<&str>) -> std::io::Result<()> {
+    shell_execute_text(path.as_os_str(),verb,Some(path.parent().unwrap_or(path)))
+}
+
+#[cfg(windows)]
+fn shell_execute_text(target:&std::ffi::OsStr,verb:Option<&str>,folder:Option<&Path>) -> std::io::Result<()> {
     use std::ffi::c_void;
     use std::os::windows::ffi::OsStrExt;
     use std::ptr::{null,null_mut};
@@ -219,15 +240,15 @@ fn shell_execute(path:&Path,verb:Option<&str>) -> std::io::Result<()> {
     const SHOW_NORMAL:i32 = 1;
 
     let wide = |text:&std::ffi::OsStr| -> Vec<u16> { text.encode_wide().chain(std::iter::once(0)).collect() };
-    let file = wide(path.as_os_str());
+    let file = wide(target);
     let verb = verb.map(|v| wide(v.as_ref()));
-    let folder = wide(path.parent().unwrap_or(path).as_os_str());
+    let folder = folder.map(|f| wide(f.as_os_str()));
     // SAFETY: file, verb and folder are NUL-terminated and outlive the call; the
     // other pointers may be null. CoInitializeEx is allowed to fail, which
     // means the thread was already set up.
     let result = unsafe {
         CoInitializeEx(null_mut(),APARTMENT_THREADED_NO_DDE);
-        ShellExecuteW(null_mut(),verb.as_ref().map_or(null(),|v| v.as_ptr()),file.as_ptr(),null(),folder.as_ptr(),SHOW_NORMAL)
+        ShellExecuteW(null_mut(),verb.as_ref().map_or(null(),|v| v.as_ptr()),file.as_ptr(),null(),folder.as_ref().map_or(null(),|f| f.as_ptr()),SHOW_NORMAL)
     };
     // anything over 32 is success, for reasons that go back to 16-bit Windows
     if result > 32 {

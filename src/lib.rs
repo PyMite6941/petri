@@ -5,6 +5,7 @@ pub mod icon_art;
 pub mod inspect;
 pub mod launch;
 pub mod libreoffice;
+pub mod links;
 pub mod paths;
 pub mod platform;
 pub mod processes;

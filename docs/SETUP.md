@@ -16,6 +16,7 @@ same list is in the app under **Setup & about**.
 | Docker | running Linux programs and scripts (`.sh`, `.py`, `.js`, `.ps1`) in a sandbox | those will not run |
 | Windows Sandbox | running Windows programs and scripts (`.exe`, `.bat`, `.vbs`) in a sandbox | Windows scripts will not run |
 | LibreOffice | taking macros out of `.doc`, `.xls`, `.ppt` and `.rtf`, and opening documents if you do not have Microsoft Office | those stay closed unless you allow their macros |
+| Tor Browser | opening links without the site learning who you are | links open in your normal browser or Windows Sandbox |
 
 ---
 
@@ -54,6 +55,10 @@ Petri there.
 [libreoffice.org](https://www.libreoffice.org/download/). Petri finds it by
 itself.
 
+**6. Tor Browser.** Install it from
+[torproject.org](https://www.torproject.org/download/), on your Desktop as it
+suggests. Put it somewhere else? Show Petri where under **Setup & about**.
+
 ### Opening files with Petri
 
 - Right-click a file → **Open with** → **Petri**. If it is not in the short list,
@@ -88,7 +93,11 @@ sudo usermod -aG docker $USER     # then log out and back in
 - Being in the `docker` group is as powerful as being administrator. Skip that
   line if other people use your account.
 
-**3. Check:** `petri doctor`
+**3. Tor Browser.** Unpack it from
+[torproject.org](https://www.torproject.org/download/) into your home folder, so
+that `~/tor-browser/Browser/start-tor-browser` exists.
+
+**4. Check:** `petri doctor`
 
 ---
 

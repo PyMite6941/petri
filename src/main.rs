@@ -7,7 +7,7 @@ use petri::inspect::{self,Limits,Source,Verdict};
 use petri::inspect::Feature;
 use petri::launch::{self,Policy,Plan};
 use petri::settings::Settings;
-use petri::{antivirus,associate,libreoffice,setup};
+use petri::{antivirus,associate,libreoffice,links,setup};
 use petri::{icon,paths,platform};
 use petri::ui::app::PetriApp;
 use std::path::PathBuf;
@@ -24,6 +24,10 @@ USAGE
   petri inspect <file>...        check files, or every file in a folder, for
                                  malware, zip bombs and other tricks
   petri check '<command>'        say what a command would do, without running it
+  petri link <link> [--follow]   say where a link really goes, without opening it.
+                                 --follow asks the sites on the way, through Tor
+                                 (--follow-direct: without Tor)
+  petri qr <picture>             read the QR codes in a picture, and check them
   petri doctor                   check that everything Petri uses is set up
   petri --register               Windows: add Petri to 'Open with' (--unregister undoes it)
   petri extract <file> [folder]  safely extract a zip / tar / tar.gz / gz
@@ -38,7 +42,7 @@ LAUNCH OPTIONS
   --direct         run a program outside any sandbox - only if you trust it.
                    Scripts always need a sandbox.
 
-EXIT CODES (inspect, check)
+EXIT CODES (inspect, check, link, qr)
   0 nothing found   1 be careful   2 dangerous   3 could not read a file
 
 Set PETRI_HOME to keep data somewhere other than the default folder.
@@ -65,6 +69,8 @@ fn main() -> ExitCode {
     match args[0].as_str() {
         "inspect" | "scan" => cli_inspect(&args[1..]),
         "check" => cli_check(&args[1..]),
+        "link" => cli_link(&args[1..]),
+        "qr" => cli_qr(&args[1..]),
         "doctor" => {
             let checks = setup::checks();
             print!("{}",setup::to_text(&checks));
@@ -204,6 +210,87 @@ fn cli_check(words:&[String]) -> ExitCode {
         println!("[{}] {} ({})\n    {}",finding.severity.label(),finding.title,finding.location.as_deref().unwrap_or(""),finding.detail);
     }
     ExitCode::from(findings.iter().map(|f| f.severity.exit_code()).max().unwrap_or(0))
+}
+
+// prints what was found, and gives the exit code for it
+fn print_checked(checked:&links::Checked) -> u8 {
+    if let Some(site) = &checked.site {
+        println!("belongs to: {}",site);
+    }
+    if checked.findings.is_empty() {
+        println!("No tricks recognised. That is not a promise that the site is honest.");
+    }
+    for finding in &checked.findings {
+        println!("[{}] {}\n    {}",finding.severity.label(),finding.title,finding.detail);
+    }
+    checked.findings.iter().map(|f| f.severity.exit_code()).max().unwrap_or(0)
+}
+
+fn cli_link(args:&[String]) -> ExitCode {
+    let mut route = None;
+    let mut link = None;
+    for arg in args {
+        match arg.as_str() {
+            "--follow" => route = Some(links::open::Route::Tor),
+            "--follow-direct" => route = Some(links::open::Route::Direct),
+            other if link.is_none() && !other.starts_with("--") => link = Some(other),
+            other => {
+                eprintln!("petri: link does not understand '{}'. Put the link in quotes",other);
+                return ExitCode::from(3);
+            }
+        }
+    }
+    let Some(link) = link else {
+        eprintln!("petri: link needs a link, in quotes");
+        return ExitCode::from(3);
+    };
+    let checked = links::check(link);
+    let mut worst = print_checked(&checked);
+    if let (Some(route),Some(url)) = (route,&checked.url) {
+        println!();
+        match links::open::follow(url,route) {
+            Ok(trail) => {
+                for (index,step) in trail.steps.iter().enumerate() {
+                    println!("{}. {}",index + 1,step);
+                }
+                if trail.steps.len() > 1 {
+                    worst = worst.max(print_checked(&trail.end));
+                }
+                if let Some(why) = trail.stopped {
+                    println!("stopped: {}",why);
+                    worst = worst.max(1);
+                }
+            }
+            Err(error) => {
+                eprintln!("petri: not followed: {}",error);
+                worst = worst.max(3);
+            }
+        }
+    }
+    ExitCode::from(worst)
+}
+
+fn cli_qr(args:&[String]) -> ExitCode {
+    let [picture] = args else {
+        eprintln!("petri: qr needs one picture");
+        return ExitCode::from(3);
+    };
+    match links::qr::read_file(&PathBuf::from(picture)) {
+        Ok(codes) => {
+            let mut worst = 0;
+            for code in &codes {
+                // control characters could rewrite what the terminal shows
+                println!("{}",code.text.escape_debug());
+                worst = worst.max(print_checked(&code.checked));
+                println!();
+            }
+            ExitCode::from(worst)
+        }
+        Err(error) => {
+            eprintln!("petri: {}",error);
+            ExitCode::from(3)
+        }
+    }
 }
 
 fn cli_launch(args:&[String]) -> ExitCode {

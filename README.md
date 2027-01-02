@@ -1,6 +1,6 @@
 # Petri
 
-**A safe launcher, download inspector and sandbox manager.** Petri does four things:
+**A safe launcher, download inspector and sandbox manager.** Petri does five things:
 
 - **Checks downloads before you open them.** Drop a file on the window, or let
   Petri watch your Downloads folder, and it tells you in plain language whether
@@ -18,6 +18,8 @@
   internet links. Scripts, Windows or Linux, only run in a sandbox.
 - **Explains commands before you run them.** Paste one in and Petri says whether
   it would delete your files, switch off your antivirus, or run something hidden.
+- **Shows where links and QR codes really go**, and opens them in Tor Browser or a
+  throwaway Windows. See [docs/LINKS.md](docs/LINKS.md).
 
 Written in Rust with an [egui](https://github.com/emilk/egui) desktop UI.
 Installs as a normal app on **Windows** and **Linux** — Start menu / app menu
@@ -121,6 +123,8 @@ The same inspector is available from a terminal:
 ```text
 petri launch <file>            open a file with macros and scripts taken out
 petri check '<command>'        say what a command would do, without running it
+petri link '<link>' [--follow] say where a link really goes, without opening it
+petri qr <picture>             read the QR codes in a picture, and check them
 petri doctor                   check that everything Petri uses is set up
 petri inspect <file>...        check files or whole folders; exit code 0 clean, 1 caution, 2 dangerous, 3 unreadable
 petri extract <file> [folder]  inspect, then extract safely
@@ -210,6 +214,9 @@ ignored.
 | ClamAV scanning | **Verified** with a stand-in signature, not the full database |
 | Scripts in containers (`.sh`, `.py`, `.ps1`) | **Verified**: no network, read-only system |
 | Defender scanning, Windows Sandbox, *Open with* from the `.msi` | **Written**; needs a run on a Windows desktop |
+| Link checks, QR codes from files and the clipboard, following redirects | **Tested**, and run on Linux |
+| Following links through Tor | **Tested** with a stand-in: site names go to Tor and are not looked up locally. A running Tor is recognised. Not yet run over the live Tor network |
+| Opening links in Tor Browser or Windows Sandbox | **Written**; not yet run |
 | Update panel (check, X, *Install*) | **Verified** on Linux against the real repository; not yet run on Windows |
 | Safe extraction refuses traversal, enforces the budget, cleans up | **Tested** |
 | Windows `.exe` runs, has its icon and version info, no console window | **Verified** on Windows 11 |
@@ -247,6 +254,7 @@ using it, so nothing goes missing on upgrade.
 | `src/inspect/` | the download inspector: `zip.rs`, `tar.rs` (tar + gzip), `magic.rs` (file types, PDF), `names.rs` (name tricks), `extract.rs` (safe extraction), `service.rs` (worker + Downloads watcher), `tests.rs` |
 | `src/launch/` | the launcher: safe copies, and where programs run |
 | `src/antivirus/` | the antivirus engine, and the rules for scripts and commands |
+| `src/links/` | links and QR codes: `mod.rs` (the checks), `qr.rs`, `open.rs` (Tor, following redirects) |
 | `src/libreoffice.rs`, `src/associate.rs`, `src/setup.rs` | finding LibreOffice, *Open with* on Windows, `petri doctor` |
 | `src/update.rs`, `src/ui/updates.rs` | the update panel: `git pull` for copies built from source |
 | `src/sandbox/` | `PetriSandbox` lifecycle, config, persistence, risk response; the state machines |
